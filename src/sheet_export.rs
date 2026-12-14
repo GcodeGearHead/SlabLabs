@@ -156,7 +156,7 @@ impl Layout {
         let width = w + pad * 2.0;
         let height = pitch * self.sheets.len() as f64 + pad;
         let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 {width} {height}" role="img"><title>Stacked slice sheet layout</title><rect width="{width}" height="{height}" fill="#eef2f6"/>"##
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 {width} {height}" role="img"><title>SlabLabs sheet layout</title><rect width="{width}" height="{height}" fill="#eef2f6"/>"##
         );
         for (i, sheet) in self.sheets.iter().enumerate() {
             let top = i as f64 * pitch + pad * 1.5;
@@ -499,7 +499,7 @@ mod tests {
             assert!(text.contains(&format!("translate {angle} rotate /Courier")));
             assert!(text.contains("<412D31> show"));
         }
-        if let Some(dir) = std::env::var_os("STACKED_SLICE_TEST_OUTPUT") {
+        if let Some(dir) = std::env::var_os("SLABLABS_TEST_OUTPUT") {
             let dir = std::path::PathBuf::from(dir);
             std::fs::write(dir.join("layout.svg"), svg).unwrap();
             std::fs::write(dir.join("layout.pdf"), pdf).unwrap();

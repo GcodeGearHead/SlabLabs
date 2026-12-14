@@ -1,6 +1,6 @@
 # Functionality
 
-This guide covers Stacked Slice DXF 0.6.32. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+This guide covers SlabLabs 0.6.35. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
 
 ## Model setup and scaling
 
@@ -24,15 +24,36 @@ Mesh prechecks use world coordinates so moved component instances are sliced in 
 
 ## Preview and assembly
 
-Enable **Preview** to see how the current inputs slice the design. **Run** creates the **Stacked Slice Output** component, with generated slices, slots, and dowel features in their world positions. Part identifiers correspond to the cutting layouts. Direction 1 uses the `A` prefix and Direction 2 uses `B`.
+Enable **Preview** to see how the current inputs slice the design. **Run** creates the **SlabLabs Output** component, with generated slices, slots, and dowel features in their world positions. Part identifiers correspond to the cutting layouts. Direction 1 uses the `A` prefix and Direction 2 uses `B`.
 
 For a single-direction stack, set **Assembly preview step** to `0` for the whole stack or increase it to reveal one labeled part at a time. Run includes every retained part regardless of the preview step. The first generated layer is the base. For each later layer, the plugin checks whether each part overlaps actual material in any part of the preceding generated layer. The check accounts for openings and skips omitted and empty layers. After Run, affected bodies are bright red. SolidCraft’s viewport tint can obscure warning colors during live preview. [Desktop assembly check](tests/README.md#desktop-assembly-check)
+
+### Printable assembly guide
+
+Select **Assembly → Printable assembly guide** and click **Run**. Open `<prefix>-assembly.html` in a browser. Use the checkboxes during a dry fit, or print a paper copy. Checkmarks last only for the current page. Use the sheets from the same run. Changing nesting settings can change sheet numbers and rotations.
+
+Each card matches one **Assembly preview step**. Start at 1 and increase by one. Step 0 shows all parts. Run always generates the full model. Transfer the labels before removing parts from the sheets. For a rotated part, turn the sheet-facing outline clockwise by 90 degrees to match its card.
+
+- **Stacked** — Align the teal outline with the gray previous layer. The guide names overlapping parts and reports gaps between faces. Projected overlap alone does not establish support across a gap.
+- **Interlocked** — Fixture the first family at the listed stations. Orange numbers identify the mating part at each slot root. For example, **1 → B-3** means slot 1 on this diagram takes part B-3. Match all listed slots before sliding the moving part. The angle is measured clockwise from the top of its diagram, with 0° up and 90° right. The guide can start with B when the slot directions require it.
+
+Run hides the original body. Restore its visibility in the Browser if needed. The selected HTML guide is saved even when interlock errors block sheet exports. In that case it is marked **Review only**. The guide uses the opening direction of each confirmed slot.
+
+### Insertion path checks
+
+**Printable assembly guide** checks the sequence automatically. Enable **Check insertion paths** to run the same check in Preview and Run without a guide. Messages identifies the first step needing review. The command result includes `insertion.clear` and a list of issues with step numbers, part labels and obstacles.
+
+Start stacked parts and the first interlocking set on the positive side of their plane normal. Move each part down to its station. For the second set, follow the slide angle printed on its card. The check holds every earlier plate fixed, including non-mating plates. It checks the full straight approach to the seated position, including crossings at oblique angles and other islands in the same layer. Slot checks use the configured stock thickness and laser kerf.
+
+**Stop** means the slide may collide or the geometry did not establish a single direction. Return to the preceding preview step and inspect the named obstacles. Adjust spacing, fit or omitted slices, then regenerate the guide. Unresolved interlocked steps block sheet exports by default. A clear step assumes the preceding steps are already seated. It cannot establish that the entire build is possible if an earlier step failed.
+
+The check uses segmented section outlines and rigid stock. It excludes jigs, dowels, hand clearance, material flex and manufacturing variation. It does not search for a different order or a rotating approach.
 
 ### Interlock checks
 
 For two directions, **Assembly → Interlock checks** reports slice IDs with missing joints, separate assemblies, rejected slots, or thin remaining stock when the live section check is available. Thin-stock warnings measure material at the end of a slot or between slots against a target of one sheet thickness. Dense layouts and hollowed models can require Run for the full check.
 
-Run checks the cut solids for interference beyond the kerf and fit allowance, colors affected bodies red, and reports results in SolidCraft’s Messages panel. The sliced model and enabled editable layout remain available for review. Selected file outputs are withheld while unresolved interlock errors remain unless **Allow export with interlock errors** is checked. Weak-stock warnings alone allow export.
+Run checks the cut solids for interference beyond the kerf and fit allowance, colors affected bodies red, and reports results in SolidCraft’s Messages panel. The sliced model and enabled editable layout remain available for review. Selected sheet files are withheld while unresolved interlock errors remain unless **Allow export with interlock errors** is checked. Weak-stock warnings alone allow export.
 
 ## Stock and nesting
 
@@ -50,7 +71,7 @@ Material utilization divides net part area, with openings and dowel holes deduct
 2. Open and edit the relevant **Sheet … Cut** sketch. Its matching **Guides** sketch holds labels and other non-cutting annotations.
 3. Use SolidCraft’s **Save As DXF** on the cut sketch when it is ready. This saves the current edited sketch geometry.
 
-To create just **Stacked Slice Output**, clear the editable layout checkbox and all file formats. To write files at Run, enable the desired formats and approve write access to the destination `exports` folder. [Editable sheet regression case](tests/box-editable-sheet-dxf.json)
+To create just **SlabLabs Output**, clear the editable layout checkbox and all file formats. To write files at Run, enable the desired formats and approve write access to the destination `exports` folder. [Editable sheet regression case](tests/box-editable-sheet-dxf.json)
 
 ## Export formats
 
@@ -69,7 +90,7 @@ DXF uses red `OUTLINE` for exterior cuts, blue `HOLES` for openings and dowel ho
 
 ## Current limits
 
-- Interlock checks cover connectivity, rejected slots, thin remaining stock, and solid interference. Full insertion-path and structural strength verification remain open. Parallel directions generate no slots.
-- Assembly stepping covers single-direction stacks. Interlocked assembly guidance is planned.
+- Interlock checks cover connectivity, rejected slots, thin remaining stock, and solid interference. Straight insertion checks are optional without a guide. Structural strength verification remains open. Parallel directions generate no slots.
+- Preview stepping is manual. Tool clearance and support under load remain unverified.
 - Contour nesting uses a bounded search and can miss tighter layouts. Open the SVG layout preview in a browser.
 - Radial slicing around a configurable vertical axis is the next construction mode. Curved slicing, folded panels, angled 3D slices, and sliced STL/OBJ export remain planned. See the [roadmap](ROADMAP.md#next-planned-feature-timeline).

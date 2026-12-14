@@ -108,7 +108,7 @@ fn material_intervals(edges: &[BoundarySegment], across: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
-fn band_limits(edges: &[BoundarySegment], across: f64, half_width: f64) -> [f64; 2] {
+pub(super) fn band_limits(edges: &[BoundarySegment], across: f64, half_width: f64) -> [f64; 2] {
     let low = across - half_width;
     let high = across + half_width;
     let mut limits = [f64::INFINITY, f64::NEG_INFINITY];
@@ -201,6 +201,7 @@ fn balanced_split(runs: &[SharedRun]) -> Option<f64> {
 struct Slot {
     island: usize,
     joint: usize,
+    cut_from_low: bool,
     cut: [[f64; 2]; 2],
     // The part left on the centerline is what engages the mating notch.
     retained: [f64; 2],
@@ -234,6 +235,7 @@ fn slot(
     Slot {
         island: island_index,
         joint: joint_index,
+        cut_from_low,
         cut: [
             [entry.min(mid), entry.max(mid)],
             [center - half_width, center + half_width],
@@ -520,6 +522,7 @@ fn plan_slots(
 
 #[derive(Default)]
 pub(super) struct Report {
+    pub connections: Vec<assembly::Connection>,
     pub joints: usize,
     pub unjoined: Vec<(String, Vec<String>)>,
     pub disconnected: Vec<(String, String)>,
@@ -870,6 +873,19 @@ pub(super) fn cut_slots(
         plan_slots([sets[0], sets[1]], &profiles, families, geometry, true);
     let mut measured_webs = weak_webs(&slots, &profiles, thickness, geometry.kerf);
 
+    let mut directions = vec![[0.0; 3]; joints.len()];
+    let mut roots = vec![[[0.0; 2]; 2]; joints.len()];
+    for (set, group) in slots.iter().enumerate() {
+        for slot in group.iter().flatten() {
+            roots[slot.joint][set] =
+                std::array::from_fn(|i| (slot.points[1][i] + slot.points[2][i]) / 2.0);
+        }
+    }
+    for slot in slots[0].iter().flatten() {
+        directions[slot.joint] = geometry
+            .line
+            .map(|x| if slot.cut_from_low { -x } else { x });
+    }
     let mut unsafe_bodies = std::collections::HashSet::new();
     for (set, (slices, slots)) in sets.iter_mut().zip(slots).enumerate() {
         let family = families[set];
@@ -960,6 +976,12 @@ pub(super) fn cut_slots(
             for a in a {
                 for b in b {
                     confirmed_pairs.insert((a.as_str(), b.as_str()));
+                    report.connections.push((
+                        a.clone(),
+                        b.clone(),
+                        directions[number],
+                        roots[number],
+                    ));
                 }
             }
         } else {
@@ -1387,6 +1409,7 @@ mod tests {
         let mut notch = Slot {
             island: 0,
             joint: 0,
+            cut_from_low: true,
             cut: [[-1.0, 5.0], [2.0, 4.0]],
             retained: [5.0, 10.0],
             points: [[0.0; 2]; 4],

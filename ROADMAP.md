@@ -1,8 +1,8 @@
 # Roadmap
 
-## Available in 0.6.32
+## Available in 0.6.35
 
-The [0.6.32 package](dist/stacked-slice.zip) passed package inspection and all 42 [regression cases](tests/README.md) on SolidCraft CLI 0.60.2 with a 5,000-call ceiling. Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
+The [0.6.35 package](dist/slablabs.zip) passed package inspection and all 45 [regression cases](tests/README.md) on SolidCraft CLI 0.64.0 with a 5,000-call ceiling. All 11 Rust tests passed. The package includes the [printable assembly guide](Functionality.md#printable-assembly-guide), automatic straight insertion checks for guides and source-body hiding after Run. Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
 
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
@@ -67,7 +67,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Include sheet-to-model mapping and slice-axis direction in the combined DXF.
 - [x] Keep islands with unsafe/incomplete dowel layouts and name/highlight them in preview warnings.
 - [x] Add an ordered single-direction assembly preview that reveals one part at a time. Shipped in 0.6.25 and verified on the headless host.
-- [ ] Validate stacked stepping in the desktop dialog and extend assembly guidance to interlocked sets.
+- [x] Add matching steps for interlocked sets and printable assembly guides with sheet locations, slot maps and review warnings.
+- [ ] Validate stacked and interlocked stepping in the desktop dialog against the printed guide.
 - [x] Report stacked parts whose profiles have no material overlap with the preceding generated layer. [Regression case](tests/cat-assembly-warning.json)
 - [ ] Extend the structural diagnostics for stacked pieces and ambiguous assemblies.
 
@@ -76,8 +77,10 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Use two non-parallel slice directions with opposite slot entry sides along their shared intersection.
 - [x] Split shared material length equally along each crossing and size slots using stock thickness, angle, kerf, and fit tolerance.
 - [x] Reject slots that sever stock, lack slot walls, or interfere with another joint. Check connectivity and interference in the finished solids.
-- [x] Report interlock issues under **Assembly** when live section checks are available. Measure thin slot walls and webs, highlight affected bodies after Run, and require acceptance before writing files with unresolved errors. [Interlock checks](Functionality.md#interlock-checks)
-- [ ] Verify material-dependent ligament strength and the full insertion path.
+- [x] Report interlock issues under **Assembly** when live section checks are available. Measure thin slot walls and webs, highlight affected bodies after Run, and require acceptance before writing sheet files with unresolved errors. Review guides remain available. [Interlock checks](Functionality.md#interlock-checks)
+- [x] Check straight insertion against earlier plates, including angled crossings. [Tight fit](tests/box-insertion-tight.json) · [Oblique fit](tests/box-interlock-oblique.json)
+- [ ] Explore alternative assembly orders when a straight slide is blocked. Recheck each proposed sequence before updating preview or guide steps.
+- [ ] Verify material-dependent ligament strength and physical dry fits including fixture and dowel clearance.
 - [ ] Highlight individual slots and their mating parts in the viewport preview.
 - [x] Verify box and tilted mesh reference designs on the headless host before enabling slot cutting in the plugin.
 
@@ -97,6 +100,14 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Update screenshots, installation instructions, known limitations, and the completed checklist for each release.
 
 ## Completed
+
+Versions 0.6.33–0.6.35 are included in the repository ZIP. A tagged release, desktop checks and physical dry fits are pending.
+
+- [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.
+
+- [x] Save the requested review guide when interlock errors block sheet files and hide the source body after Run in 0.6.34.
+
+- [x] Implement stacked and interlocked assembly checklists, slot maps and matching preview steps in 0.6.33.
 
 - [x] Report interlock issues under Assembly before Run. Check connection to the main assembly and report measured weak slot walls and webs. Keep the model editable and require acceptance to export files with unresolved errors in 0.6.32.
 
@@ -162,7 +173,7 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
 5. **2D nesting and assembly visualization**
    - **Partial:** Bounding-rectangle nesting with 90-degree rotation is available. Material-utilization reporting is available. Optional contour-aware packing can reduce sheet count. The SVG preview shows all packed sheets.
    - **Complete:** DXF part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
-   - **Partial:** Manual single-direction assembly steps are available. Animation and two-direction assembly remain planned.
+   - **Partial:** Manual preview steps and printable assembly guides cover both construction modes. Animation remains planned.
 
 6. **Vector and 3D export**
    - **Complete:** Editable per-sheet cut and guide sketches in SolidCraft. DXF supports separate per-sheet files, one combined model-space file, or a ZIP of per-sheet files, with separate cut, hole, and guide layers. Full-scale vector PDF and EPS exports contain closed cut paths.

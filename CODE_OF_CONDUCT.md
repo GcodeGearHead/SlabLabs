@@ -2,7 +2,7 @@
 
 ## My commitment
 
-The 123D-SC_Make project welcomes participation from people with different backgrounds, skills, experience levels, and ways of approaching design and fabrication.
+The SlabLabs project welcomes participation from people with different backgrounds, skills, experience levels, and ways of approaching design and fabrication.
 
 I want project spaces to be respectful, useful, and focused on improving the software and the experience of the people who use it.
 
