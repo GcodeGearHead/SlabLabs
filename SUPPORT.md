@@ -8,7 +8,8 @@ Before opening an issue:
 
 1. Check [Use the plugin](README.md#use-the-plugin) and [limits and detailed functionality](Functionality.md#current-limits).
 2. Confirm that you are using SolidCraft 0.55.0 or later and note your plugin version.
-3. For assembly preview or red-slice warnings, try the [desktop assembly check](tests/README.md#desktop-assembly-check).
+3. For assembly warnings, try the [desktop assembly check](tests/README.md#desktop-assembly-check). Include the step, moving part, obstacle IDs, stock thickness, kerf and fit tolerance when reporting a blocked path.
+4. If the guide is missing, enable **Printable assembly guide**, run again and look for `<prefix>-assembly.html` in the folder granted to `exports`. Check Messages for the filename and warnings.
 
 If the documentation does not answer your question, open a GitHub issue and select the `question` label if it is available. If no suitable label exists, include **Question** at the start of the title.
 
@@ -16,7 +17,7 @@ Include your SolidCraft version, plugin version, operating system, what you are 
 
 ## I found a bug
 
-[Open a GitHub issue](https://github.com/GcodeGearHead/123D-SC_Make/issues/new).
+[Open a GitHub issue](https://github.com/GcodeGearHead/SlabLabs/issues/new).
 
 Include steps to reproduce the problem, expected and actual behavior, relevant error messages, and a minimal example design if you can safely share one.
 

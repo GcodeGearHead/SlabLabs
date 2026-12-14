@@ -1,4 +1,4 @@
-# Contributing to 123D-SC_Make
+# Contributing to SlabLabs
 
 Thank you for considering a contribution. Contributions of many kinds are welcome, including bug reports, reproducible examples, reference designs, testing, documentation, usability feedback, and code.
 
@@ -75,8 +75,8 @@ On Windows, from the repository root:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 '{"max_host_calls":5000}' | Set-Content -Encoding ascii "$env:TEMP/solidcraft-plugin-limits.json"
-solidcraft-cli plugin check dist\stacked-slice.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
-solidcraft-cli plugin test dist\stacked-slice --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin check dist\slablabs.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin test dist\slablabs --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
 ```
 
 On Linux or macOS, use the provided shell build script:
@@ -84,11 +84,13 @@ On Linux or macOS, use the provided shell build script:
 ```sh
 ./scripts/build.sh
 printf '%s\n' '{"max_host_calls":5000}' > "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
-solidcraft-cli plugin check dist/stacked-slice.zip --plugin-limits "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
-solidcraft-cli plugin test dist/stacked-slice --require-cases --plugin-limits "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
+solidcraft-cli plugin check dist/slablabs.zip --plugin-limits "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
+solidcraft-cli plugin test dist/slablabs --require-cases --plugin-limits "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
 ```
 
 The SolidCraft-specific CLI checks require the relevant CLI version and runtime. If you cannot run them, say so in your pull request; do not claim checks passed when they were not run.
+
+For changes to assembly order, compare preview and guide steps, test both a clear and an obstructed slide, and verify that a blocked sheet export still produces the requested review guide.
 
 See the [regression cases](tests/README.md) and [desktop assembly check](tests/README.md#desktop-assembly-check).
 
@@ -131,4 +133,4 @@ Accepted contributions may be acknowledged in the relevant release notes or proj
 
 For project support and guidance, see [SUPPORT.md](SUPPORT.md). Please follow the expectations in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
-Thank you for helping improve 123D-SC_Make.
+Thank you for helping improve SlabLabs.

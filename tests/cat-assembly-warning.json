@@ -5,6 +5,7 @@
     "distribution": "count",
     "slice_count": 3,
     "assembly_step": 1,
+    "export_assembly": true,
     "export_individual": false,
     "export_combined": true,
     "export_zip": false
@@ -20,6 +21,7 @@
       }
     },
     "files": [
+      "exports/slice-assembly.html",
       "exports/slice-all-sheets.dxf"
     ]
   }

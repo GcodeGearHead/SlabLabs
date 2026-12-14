@@ -2,4 +2,4 @@
 /.plugin-cargo/
 /plugin.wasm
 /dist/*
-!/dist/stacked-slice.zip
+!/dist/slablabs.zip

@@ -26,5 +26,5 @@
 ## Checklist
 - [ ] The change is focused and follows the project conventions.
 - [ ] Documentation or tests were updated where appropriate.
-- [ ] I did not include generated build output or unrelated files.
+- [ ] The only packaged build output, if updated, is the checked `dist/slablabs.zip`.
 - [ ] I have described any checks I could not run.

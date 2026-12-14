@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-This file is the contributor guide for LLM coding agents working on 123D-SC_Make. Keep instructions specific to this SolidCraft plugin; SolidCraft's own repository rules do not automatically apply here.
+This file is the contributor guide for LLM coding agents working on SlabLabs. Keep instructions specific to this SolidCraft plugin; SolidCraft's own repository rules do not automatically apply here.
 
 ## Start here
 
@@ -23,7 +23,7 @@ Use the installed target release's documentation and schemas when they differ fr
 
 ## Current product state
 
-The 0.6.32 package provides live interlock checks under Assembly, measured weak-stock warnings, editable per-sheet DXF sketches by default, opt-in file export with explicit acceptance of unresolved interlock errors, solid interference checks, model-only runs, stacked slicing, balanced two-direction half-lap slots per mating island pair, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, three DXF output modes, single-direction assembly stepping, and bright red overlap warnings after Run. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
+The 0.6.35 package provides straight insertion checks in assembly order, live interlock checks under Assembly, measured weak-stock warnings, editable per-sheet DXF sketches by default, opt-in assembly guides and sheet exports requiring explicit acceptance of unresolved interlock errors, solid interference checks, model-only runs, stacked slicing, balanced two-direction half-lap slots per mating island pair, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, three DXF output modes, stacked and interlocked assembly stepping with printable guides, and bright red overlap warnings after Run. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
 
 Preserve this stable workflow while adding features. Keep experimental algorithms opt-in until their geometry, preview, assembly behavior, and exports have been validated. Do not describe a planned or partially implemented feature as available.
 
@@ -48,7 +48,7 @@ Use the roadmap's step-by-step checklist as the project plan. Its dependency ord
 3. Finish stacked-slice controls and per-slice handling.
 4. Improve nesting and 2D production exports.
 5. Add part identification, assembly guidance, and diagnostics.
-6. Reintroduce interlocked slices only after defining insertion constraints and validating fit and cut geometry.
+6. Validate interlocked fit, cut geometry and insertion order. Keep the preview, printable guide and path checks in the same part order.
 7. Add radial, curved, folded-panel, and 3D-slice construction modes.
 8. Run the parity and release review across the supported workflows.
 
@@ -65,14 +65,14 @@ Do not skip a prerequisite just to reach a later feature. If an item depends on 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\build.ps1
    '{"max_host_calls":5000}' | Set-Content -Encoding ascii "$env:TEMP/solidcraft-plugin-limits.json"
-   solidcraft-cli plugin check dist\stacked-slice.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
+   solidcraft-cli plugin check dist\slablabs.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
    ```
 
    On other platforms, use `scripts/build.sh`. The build requires the Rust `wasm32-unknown-unknown` target and `wasm-tools`.
-6. When supported by the target CLI, run `solidcraft-cli plugin test dist\stacked-slice --json --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"` and review each result. For geometry or preview changes, also verify the result in SolidCraft using a suitable reference design when the app is available and the owner has authorized running it.
+6. When supported by the target CLI, run `solidcraft-cli plugin test dist\slablabs --json --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"` and review each result. For geometry or preview changes, also verify the result in SolidCraft using a suitable reference design when the app is available and the owner has authorized running it.
 7. Report exactly what was built and checked, including any unavailable CLI command or unverified SolidCraft preview. Do not claim validation that did not happen.
 
-The build script creates the installable `dist/stacked-slice.zip` and updates the **Available in** heading in `ROADMAP.md` from the packaged manifest version. Keep packaging rules in the build scripts; the archive should contain the manifest, component, and referenced runtime assets, not Rust source or test cases.
+The build script creates the installable `dist/slablabs.zip` and updates the **Available in** heading in `ROADMAP.md` from the packaged manifest version. Keep packaging rules in the build scripts; the archive should contain the manifest, component, and referenced runtime assets, not Rust source or test cases.
 
 ## Roadmap and push requirements
 

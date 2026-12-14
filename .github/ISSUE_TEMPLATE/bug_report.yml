@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible problem with the stacked-slice plugin.
+description: Report a reproducible problem with SlabLabs.
 title: "[Bug]: "
 labels: ["bug", "needs-triage"]
 body:
@@ -20,7 +20,7 @@ body:
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: Include the input/model and the steps needed to reproduce the issue.
+      description: Include the model and settings. For insertion issues, include the guide step, part IDs, thickness, kerf and fit tolerance.
       placeholder: |
         1. Open ...
         2. Choose ...

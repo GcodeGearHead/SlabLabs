@@ -1,26 +1,28 @@
 <div align="center">
 
-# 123D-SC_Make
+![SlabLabs banner](assets/images/SlabLabs-Banner.png)
 
-**A stacked-slice plugin for SolidCraft**
+# SlabLabs
 
-![123D-SC_Make banner](assets/images/123D-SC_MAKE-Banner.png)
+**Stacked and interlocked slicing for SolidCraft**
 
 </div>
 
-123D-SC_Make brings stacked and interlocked slicing from Autodesk 123D Make to SolidCraft. It turns a solid or mesh into flat parts for fabrication.
+SlabLabs brings stacked and interlocked slicing from Autodesk 123D Make to SolidCraft. It turns a solid or mesh into flat parts for fabrication.
 
 ## Project status
 
-Version 0.6.32 reports interlock errors and measured weak stock under Assembly before Run. The package requests up to 5,000 host calls per invocation.
+Version 0.6.35 checks straight insertion paths in guide order. Enable **Assembly → Check insertion paths** to check without exporting a guide. Printable guides include the check automatically. The package requests up to 5,000 host calls per invocation.
 
 [Functionality guide](Functionality.md) · [Roadmap](ROADMAP.md) · [Regression cases](tests/README.md) · [Support](SUPPORT.md)
 
 ## Download and install
 
-SolidCraft 0.55.0 or later is required.
+SolidCraft 0.55.0 or later is required. The package passed 45 host cases on SolidCraft CLI 0.64.0 and 11 Rust tests.
 
-1. Download the [Stacked Slice DXF 0.6.32 package](dist/stacked-slice.zip).
+Upgrading from the previous plugin? SolidCraft treats `slablabs` as a new plugin ID. Install this ZIP and select the exports folder again.
+
+1. Download the [SlabLabs 0.6.35 package](dist/slablabs.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and review the requested permissions. The file-command grant creates editable sheet sketches. The `exports` folder grant enables file exports.
 3. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
 
@@ -34,12 +36,11 @@ SolidCraft 0.55.0 or later is required.
 
 ## Use the plugin
 
-1. Open **Stacked Slice DXF** and choose the body in **Setup**. Set the finished size under **Scaling** if needed.
+1. Open **SlabLabs** and choose the body in **Setup**. Set the finished size under **Scaling** if needed.
 2. Set the count or spacing under **Slice Direction 1**. Enable **Slice Direction 2** for interlocking. Choose stock and fit settings under **Manufacturing**.
-3. Review the preview and **Assembly** checks, then click **Run**.
-4. To edit the generated sheets, expand **Nested Sheet DXF** in the Browser. Edit a **Sheet … Cut** sketch and use **Save As DXF**. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft)
-
-![SolidCraft plugin preview](assets/images/App_Preview.png)
+3. Under **Assembly**, increase **Assembly preview step** to reveal parts in order. Set it to **0** for the whole model. Select **Printable assembly guide** and click **Run**. Open `<prefix>-assembly.html` in the exports folder to follow the [illustrated checklist](Functionality.md#printable-assembly-guide) or print it to PDF.
+4. Run hides the source body. Toggle its visibility in the Browser to restore it. If a guide step says **Stop**, review the [insertion checks](Functionality.md#insertion-path-checks). Interlock errors withhold sheet files by default. The guide remains available for review.
+5. To edit the generated sheets, expand **Nested Sheet DXF** in the Browser. Edit a **Sheet … Cut** sketch and use **Save As DXF**. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft)
 
 ## Build from source
 
@@ -54,15 +55,15 @@ From the repository root, build and check the package:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 '{"max_host_calls":5000}' | Set-Content -Encoding ascii "$env:TEMP/solidcraft-plugin-limits.json"
-solidcraft-cli plugin check dist\stacked-slice.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin check dist\slablabs.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
 ```
 
-The installable archive is written to `dist/stacked-slice.zip`. The manifest and WIT component format are checked by `solidcraft-cli plugin check` before installation. After a successful build, the build script updates the `Available in` heading in `ROADMAP.md` from the version in the packaged `plugin.json`.
+The installable archive is written to `dist/slablabs.zip`. The manifest and WIT component format are checked by `solidcraft-cli plugin check` before installation. After a successful build, the build script updates the `Available in` heading in `ROADMAP.md` from the version in the packaged `plugin.json`.
 
 Run the plugin regressions against the package folder after building:
 
 ```powershell
-solidcraft-cli plugin test dist\stacked-slice --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin test dist\slablabs --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
 ```
 
 The [regression cases](tests/README.md) include both slice directions, coincident-plane reuse, and the overlap warning. The same 5,000-call ceiling applies to both CLI commands.

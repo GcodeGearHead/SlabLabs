@@ -1,4 +1,4 @@
-//! First-pass stacked-slice exporter.
+//! SlabLabs slicing and export.
 //!
 //! It asks SolidCraft to section the selected solid or mesh with exact plane
 //! intersections, exports each section as millimetre DXF, then writes the
@@ -79,6 +79,7 @@ struct PackSheet {
     row_h: f64,
 }
 
+mod assembly;
 mod interlock;
 mod sheet_export;
 
@@ -136,7 +137,6 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 .get("connect_slices")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-        patches.insert("assembly_step".into(), json!({"visible": !second_enabled}));
         patches.insert(
             "assembly_interlock_status".into(),
             json!({"visible": second_enabled, "enabled": false, "hint": "Select a body and set both slice directions to check the planned joints."}),
@@ -716,7 +716,9 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .get("export_eps")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let exports_requested = [
+    let export_assembly = params["export_assembly"].as_bool().unwrap_or(false);
+    let check_paths = export_assembly || params["validate_insertion"].as_bool().unwrap_or(false);
+    let sheet_exports_requested = [
         export_individual,
         export_combined,
         export_zip,
@@ -726,9 +728,9 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     ]
     .into_iter()
     .any(|enabled| enabled);
-    let layout_requested = create_editable_layout || exports_requested;
+    let layout_requested = create_editable_layout || export_assembly || sheet_exports_requested;
     let capture_layout = !preview && layout_requested;
-    let capture_profiles = capture_layout || !second_enabled || joint_geometry.is_some();
+    let capture_profiles = capture_layout || preview || !second_enabled || joint_geometry.is_some();
     let mut set1 = create_slice_set(
         &body_name,
         &mesh,
@@ -793,14 +795,15 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         }));
     }
     let mut interlock_warning = String::new();
+    let mut connections = Vec::new();
     let mut interlock_errors = false;
-    let interlocking = if let (Some(geometry), Some(family2)) = (&joint_geometry, family2) {
+    let mut interlocking = if let (Some(geometry), Some(family2)) = (&joint_geometry, family2) {
         let report = interlock::cut_slots(
             [&mut set1, &mut set2],
             [family1, family2],
             geometry,
             thickness,
-            capture_layout,
+            capture_layout || check_paths,
             created,
             &mut sketches,
             &mut generated_features,
@@ -819,6 +822,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         bodies.sort_unstable();
         bodies.dedup();
         interlock_errors = report.has_errors();
+        connections = report.connections;
         let notice = [
             (!report.disconnected.is_empty()).then(|| {
                 let parts = report.disconnected.iter().map(|(part, _)| part.as_str()).take(12).collect::<Vec<_>>().join(", ");
@@ -951,6 +955,39 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     } else {
         None
     };
+    let mut plan = if preview || check_paths {
+        assembly::plan([&set1, &set2], &connections, second_enabled)
+    } else {
+        Vec::new()
+    };
+    let insertion = if check_paths {
+        let result = assembly::validate(
+            &mut plan,
+            [family1, family2.unwrap_or(family1)],
+            second_enabled,
+            thickness,
+            kerf,
+        );
+        if let Some(issues) = result["issues"].as_array().filter(|v| !v.is_empty()) {
+            let first = &issues[0];
+            let message = format!(
+                "{} insertion step(s) need review. Step {} ({}): {}.",
+                issues.len(),
+                first["step"],
+                first["part"].as_str().unwrap_or_default(),
+                first["reason"].as_str().unwrap_or_default()
+            );
+            interlock_warning = format!("{message} {interlock_warning}");
+            if let Some(report) = &mut interlocking {
+                interlock_errors = true;
+                report["has_errors"] = json!(true);
+                report["warning"] = json!(interlock_warning);
+            }
+        }
+        Some(result)
+    } else {
+        None
+    };
     if !interlock_warning.is_empty() {
         craft::plugin::log::log(craft::plugin::log::Level::Warn, &interlock_warning);
     }
@@ -1035,18 +1072,12 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
 
     if preview {
         let mut hidden_bodies = vec![body_name.clone()];
-        let assembly = if second_enabled {
-            None
-        } else {
+        let assembly = {
             let step = integer(params, "assembly_step", 0)?;
-            let parts: Vec<_> =
-                set1.iter()
-                    .flat_map(|slice| {
-                        slice.islands.iter().enumerate().map(|(index, island)| {
-                            (slice_part_label('A', slice, index), &island.names)
-                        })
-                    })
-                    .collect();
+            let parts: Vec<_> = plan
+                .iter()
+                .map(|part| (&part.label, &part.island.names))
+                .collect();
             let visible = if step == 0 {
                 parts.len()
             } else {
@@ -1068,6 +1099,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             Some(json!({
                 "visible_parts": parts[..visible].iter().map(|(label, _)| label).collect::<Vec<_>>(),
                 "total_parts": parts.len(),
+                "current_part": (step > 0).then(|| parts[..visible].last().map(|p| p.0)),
             }))
         };
         run_json(
@@ -1081,13 +1113,13 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             )?;
         }
         commands::run("view.fit", "{}")?;
-        return Ok(json!({"preview": true, "assembly": assembly, "interlocking": interlocking, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning)}).to_string());
+        return Ok(json!({"preview": true, "assembly": assembly, "insertion": insertion, "interlocking": interlocking, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning)}).to_string());
     }
 
-    let export_blocked = exports_requested
+    let export_blocked = sheet_exports_requested
         && interlock_errors
         && !params["accept_interlock_errors"].as_bool().unwrap_or(false);
-    let export_block_reason = "Files withheld. Resolve the interlock errors or enable Allow export with interlock errors under Assembly.";
+    let export_block_reason = "Sheet files withheld. Resolve the interlock errors or enable Allow export with interlock errors under Assembly.";
     if export_blocked {
         craft::plugin::log::log(craft::plugin::log::Level::Warn, export_block_reason);
     }
@@ -1098,16 +1130,16 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         "slice_sets": [set1.len(),set2.len()], "planned_slices": [positions1.len(),positions2.len()],
         "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
         "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning),
-        "interlocking": interlocking
+        "insertion": insertion, "interlocking": interlocking
     }) else {
         unreachable!()
     };
     run_result.insert("component".into(), json!(OUTPUT_COMPONENT));
-    run_result.insert("export_formats".into(), json!({"individual": !export_blocked && export_individual, "combined": !export_blocked && export_combined, "zip": !export_blocked && export_zip, "preview_svg": !export_blocked && export_preview_svg, "pdf": !export_blocked && export_pdf, "eps": !export_blocked && export_eps}));
+    run_result.insert("export_formats".into(), json!({"assembly": export_assembly, "individual": !export_blocked && export_individual, "combined": !export_blocked && export_combined, "zip": !export_blocked && export_zip, "preview_svg": !export_blocked && export_preview_svg, "pdf": !export_blocked && export_pdf, "eps": !export_blocked && export_eps}));
     if export_blocked {
         run_result.insert("export_blocked".into(), json!(export_block_reason));
     }
-    if !create_editable_layout && (!exports_requested || export_blocked) {
+    if !create_editable_layout && !export_assembly && (!sheet_exports_requested || export_blocked) {
         finish_slices(generated_features, sketches, created)?;
         run_result.extend([
             ("sections_written".into(), json!(0)),
@@ -1115,6 +1147,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             ("files".into(), json!([])),
             ("output".into(), json!("slice model only")),
         ]);
+        hide_source(&body_name)?;
         return Ok(Value::Object(run_result).to_string());
     }
 
@@ -1244,6 +1277,23 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             .collect::<Vec<_>>()
     };
     let mut outputs = Vec::new();
+    if export_assembly {
+        let guide = assembly::guide(
+            &plan,
+            &sheets,
+            [family1, family2.unwrap_or(family1)],
+            second_enabled,
+            thickness,
+            connect_slices.then_some(rod_diameter),
+            run_result["warning"].as_str().unwrap_or_default(),
+            interlock_errors || run_result["insertion"]["clear"] == false,
+        );
+        outputs.push((format!("{prefix}-assembly.html"), guide.into_bytes()));
+        run_result.insert(
+            "assembly_steps".into(),
+            json!(plan.iter().map(|p| &p.label).collect::<Vec<_>>()),
+        );
+    }
     if !export_blocked && export_individual {
         outputs.extend(individual_files());
     }
@@ -1322,10 +1372,30 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         unreachable!()
     };
     run_result.extend(export_result);
+    hide_source(&body_name)?;
+    if export_assembly {
+        let status = if interlock_errors || run_result["insertion"]["clear"] == false {
+            "Review only. Resolve interlock errors before assembly."
+        } else {
+            "Ready for dry fit."
+        };
+        craft::plugin::log::log(
+            craft::plugin::log::Level::Info,
+            &format!("Saved exports/{prefix}-assembly.html. {status}"),
+        );
+    }
     Ok(Value::Object(run_result).to_string())
 }
 
-const OUTPUT_COMPONENT: &str = "Stacked Slice Output";
+const OUTPUT_COMPONENT: &str = "SlabLabs Output";
+
+fn hide_source(body: &str) -> Result<(), PluginError> {
+    run_json(
+        "browser.visibility",
+        json!({"visible": false, "items": [body]}),
+    )?;
+    Ok(())
+}
 
 fn finish_slices(
     generated_features: Vec<String>,
@@ -4569,6 +4639,104 @@ mod nesting_tests {
             min_y: 0.0,
             max_x: 100.0,
             max_y: 100.0,
+        }
+    }
+
+    #[test]
+    fn assembly_guide_maps_slots_and_rotated_parts() {
+        let make_slice = |name: &str, sign: f64| {
+            let mut part = triangle(1, [[0.0; 2]; 3]);
+            part.label = name.into();
+            part.min_x = -40.0;
+            part.max_x = 40.0;
+            part.min_y = -30.0;
+            part.max_y = 30.0;
+            let mut pairs = vec![(70, "1".into())];
+            for [x, y] in [
+                [-40.0, -30.0],
+                [-1.5, -30.0],
+                [-1.5, 0.0],
+                [1.5, 0.0],
+                [1.5, -30.0],
+                [40.0, -30.0],
+                [40.0, 30.0],
+                [-40.0, 30.0],
+            ] {
+                pairs.extend([(10, x.to_string()), (20, (sign * y).to_string())]);
+            }
+            part.entities[0].pairs = pairs;
+
+            SliceBody {
+                slice_number: 1,
+                offset_mm: 0.0,
+                plane_offset_mm: 0.0,
+                profile: Some(part.clone()),
+                islands: vec![SliceIsland {
+                    names: vec![name.into()],
+                    profile: part,
+                }],
+                body_names: vec![name.into()],
+            }
+        };
+        let a = [make_slice("A-1", 1.0)];
+        let b = [make_slice("B-1", -1.0)];
+        let joints = [("A-1".into(), "B-1".into(), [0., 0., -1.], [[0.; 2]; 2])];
+        let mut parts = assembly::plan([&a, &b], &joints, true);
+        let mut sheet = PackSheet::default();
+        for part in &parts {
+            let mut profile = part.island.profile.clone();
+            profile
+                .entities
+                .push(text_entity(&part.label, [15.0, 10.0], 3.0));
+            sheet.placements.push(Placement {
+                part: profile,
+                x: 0.,
+                y: 0.,
+                rotate: part.label == "B-1",
+            });
+        }
+        let families = [[1., 0., 0.], [0., 1., 0.]].map(|normal| interlock::Family {
+            normal,
+            axes: plane_axes(normal, 0.),
+        });
+        assert_eq!(
+            assembly::validate(&mut parts, families, true, 3., 0.)["clear"],
+            true
+        );
+        let sheets = [sheet];
+        let html = assembly::guide(&parts, &sheets, families, true, 3., None, "", false);
+        assert_eq!(html.matches("<article ").count(), 2);
+        assert_eq!(html.matches("<svg ").count(), 2);
+        for text in [
+            "1 → A-1",
+            "1 → B-1",
+            "Turn 90°",
+            "0.0° clockwise",
+            "Slot for B-1",
+        ] {
+            assert!(html.contains(text), "{text}");
+        }
+        let reverse = [("A-1".into(), "B-1".into(), [0., 0., 1.], [[0.; 2]; 2])];
+        let mut parts = assembly::plan([&a, &b], &reverse, true);
+        let check = assembly::validate(&mut parts, families, true, 3., 0.);
+        assert_eq!(check["issues"][0]["obstacles"], json!(["A-1"]));
+        let review = assembly::guide(&parts, &sheets, families, true, 3., None, "<issue>", true);
+        assert!(review.contains("Possible collision with A-1"));
+        assert!(review.contains("Review only") && review.contains("&lt;issue&gt;"));
+        if let Some(dir) = std::env::var_os("SLABLABS_TEST_OUTPUT") {
+            let dir = std::path::PathBuf::from(dir);
+            let blocked = assembly::guide(
+                &parts,
+                &sheets,
+                families,
+                true,
+                3.,
+                None,
+                "Example: the requested slide is reversed. B-1 would hit A-1 before seating.",
+                true,
+            );
+            std::fs::write(dir.join("assembly-blocked.html"), blocked).unwrap();
+            std::fs::write(dir.join("assembly-clear.html"), html).unwrap();
         }
     }
 
