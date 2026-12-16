@@ -68,6 +68,16 @@ solidcraft-cli plugin test dist\slablabs --require-cases --plugin-limits "$env:T
 
 The [regression cases](tests/README.md) include both slice directions, coincident-plane reuse, and the overlap warning. The same 5,000-call ceiling applies to both CLI commands.
 
+## Star History
+
+<a href="https://www.star-history.com/?repos=gcodegearhead%2Fslablabs&type=date&releases=&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=gcodegearhead/slablabs&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=gcodegearhead/slablabs&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=gcodegearhead/slablabs&type=date&legend=bottom-right" />
+ </picture>
+</a>
+
 ## License
 
 [LICENSE](LICENSE) for the MIT license.
