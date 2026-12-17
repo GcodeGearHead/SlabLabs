@@ -1,8 +1,8 @@
 # Roadmap
 
-## Available in 0.6.35
+## Available in 0.6.40
 
-The [0.6.35 package](dist/slablabs.zip) passed package inspection and all 45 [regression cases](tests/README.md) on SolidCraft CLI 0.64.0 with a 5,000-call ceiling. All 11 Rust tests passed. The package includes the [printable assembly guide](Functionality.md#printable-assembly-guide), automatic straight insertion checks for guides and source-body hiding after Run. Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
+The [0.6.40 interim candidate](dist/slablabs.zip) passed inspection and all 61 host cases on SolidCraft CLI 0.67.0 with a 5,000-call ceiling. All 24 Rust tests passed. See the [assembly review](tests/follow-assembly-steps.md), [sheet measurements](tests/lay-out-sheets.md), [interlocking results](tests/generate-parts.md) and [stacked slicing results](tests/prepare-a-model.md). Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
 
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
@@ -48,6 +48,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 #### Phase 4 — Nesting and 2D production files
 
 - [x] Pack bounding rectangles on custom sheets with margins, spacing, and 90-degree rotation.
+- [x] Compare row and free-rectangle placement, including alternating groups of four matching parts. Verify the 400 mm reference sheet at 80% utilization.
 - [x] Grow undersized stock dimensions to fit the largest part plus margins.
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
 - [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
@@ -101,7 +102,39 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 ## Completed
 
-Versions 0.6.33–0.6.35 are included in the repository ZIP. A tagged release, desktop checks and physical dry fits are pending.
+**0.6.40 interim candidate.** Added bounded free-rectangle nesting and
+section reuse in numbered box previews. Desktop checks A–C passed on
+0.6.39. Recheck preview latency and the new sheet layout on the desktop.
+See the [benchmarks and release limits](RELEASE_NOTES.md). Pending release.
+
+**0.6.39 test build — assembly steps.** Implemented matching step details
+for numbered preview and printable guides, with model-only collision reports.
+See the [assembly review](tests/follow-assembly-steps.md). Physical trials
+and release remain pending.
+
+**0.6.38 test build — sheet layout and export.** Implemented shared layout
+checks, contour fallback reporting and reuse of the individual DXFs in ZIPs.
+The [sheet review](tests/lay-out-sheets.md) includes measured dimensions,
+inventory checks and the complementary contour example. Pending release.
+
+**0.6.37 test build — interlocking sections.** Implemented validation for both
+sets, paired slot checks, joint IDs and common part labels for preview and Run.
+The [verification record](tests/generate-parts.md) covers fit and rejection cases.
+Pending release.
+
+**0.6.36 test build — stacked slicing.** Added unique body selection, feasible counts,
+stack labels and deterministic island ordering. Verified source features and control
+body dimensions on the two-body fixture. The maintainer passed all three
+[desktop checks](tests/prepare-a-model.md#maintainer-desktop-results--0636), including
+preview cancellation and stacked slicing on Low_Poly_Cat.sc.
+
+**0.6.36 test build — Phase 2 validation.** Added millimetre and revision checks, stale review
+handling, cancellation checkpoints, a host-call reserve and bounded section repair.
+See [tolerance evidence](tests/tolerances.md) for thresholds and pending desktop and
+physical checks.
+
+The repository ZIP includes changes through 0.6.40. A tagged release and
+physical dry fits are pending.
 
 - [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.
 

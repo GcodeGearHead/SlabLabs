@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"distribution":"count","slice_count":2,"omit_slices_a":"1-2","set2_enabled":true,"set2_distribution":"count","set2_slice_count":2},"expect":{"error":"invalid_input","message":"Set A"}}

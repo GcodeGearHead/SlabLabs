@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"distribution":"count","slice_count":2,"repair_limit_mm":0,"create_editable_layout":false,"export_individual":false,"export_combined":false,"export_zip":false},"expect":{"reply":{"result":{"slice_sets":[2,0],"files":[]}}}}

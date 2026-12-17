@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"set2_enabled":true,"review_revision":"previous-design","accept_interlock_errors":true,"export_combined":true},"expect":{"error":"invalid_input","message":"Source or settings changed"}}

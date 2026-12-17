@@ -1,0 +1,1 @@
+{"entry":"stack","design":"two-body.sc","params":{"distribution":"count","slice_count":2},"expect":{"error":"invalid_input","message":"more than one body"}}

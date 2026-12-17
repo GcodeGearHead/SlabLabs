@@ -1,0 +1,15 @@
+{
+  "entry": "stack",
+  "design": "cat_model.sc",
+  "params": {
+    "slice_count": 20, "rotation_x_deg": 0, "rotation_y_deg": 20, "rotation_z_deg": 90,
+    "export_individual": true, "export_combined": false, "export_zip": false, "export_pdf": true
+  },
+  "expect": {
+    "reply": {"result": {
+      "planned_slices": [20, 0],
+      "recovered_sheet_parts": ["A-4.1", "A-4.2", "A-4.3", "A-4.4", "A-4.5"]
+    }},
+    "files": ["exports/slice-all-sheets.pdf"]
+  }
+}

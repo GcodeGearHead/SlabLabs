@@ -3,3 +3,11 @@
 /plugin.wasm
 /dist/*
 !/dist/slablabs.zip
+*.rs.bk
+*.profraw
+*.log
+.env
+.env.local
+Thumbs.db
+.~*.sc.lock
+.DS_Store

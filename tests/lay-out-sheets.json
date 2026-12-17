@@ -1,0 +1,17 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count", "slice_count": 20, "omit_slices_a": "2,5-6",
+    "nesting_method": "contours", "create_editable_layout": true,
+    "export_individual": true, "export_combined": true, "export_zip": true,
+    "export_pdf": true, "export_eps": true, "export_preview_svg": true
+  },
+  "expect": {"reply": {"result": {
+    "sections_written": 17, "sheets": 2, "nesting_sheets_saved": 0,
+    "sheet_margin_mm": 5, "part_spacing_mm": 1,
+    "nesting_fallback": "no_clear_placement",
+    "material_utilization": {"part_area_mm2": 136000, "stock_area_mm2": 320000, "percent": 42.5},
+    "files": ["slice-sheet-001.dxf","slice-sheet-002.dxf","slice-all-sheets.dxf","slice.zip","slice-layout.svg","slice-all-sheets.pdf","slice-sheet-001.eps","slice-sheet-002.eps"]
+  }}}
+}

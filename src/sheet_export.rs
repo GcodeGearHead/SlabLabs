@@ -39,19 +39,26 @@ struct Sheet {
     labels: Vec<Label>,
 }
 
-pub(super) struct Layout {
+pub(super) struct Layout<'a> {
+    pub(super) packed: &'a [PackSheet],
     width: f64,
     height: f64,
     sheets: Vec<Sheet>,
 }
 
-impl Layout {
-    pub(super) fn new(sheets: &[PackSheet], width: f64, height: f64) -> Result<Self, PluginError> {
+impl<'a> Layout<'a> {
+    pub(super) fn new(
+        sheets: &'a [PackSheet],
+        width: f64,
+        height: f64,
+    ) -> Result<Self, PluginError> {
         let mut pages = Vec::new();
         for packed in sheets {
             let mut sheet = Sheet::default();
             for placement in &packed.placements {
                 let part = &placement.part;
+                let first_cut = sheet.cuts.len();
+                let first_label = sheet.labels.len();
                 let path_error = || {
                     invalid(
                         "section",
@@ -119,6 +126,9 @@ impl Layout {
                         ));
                     }
                 }
+                if !sheet.cuts[first_cut..].iter().any(|(hole, _)| !hole) {
+                    return Err(path_error());
+                }
                 for entity in part.entities.iter().filter(|entity| entity.kind == "TEXT") {
                     let value = |code| {
                         entity
@@ -131,6 +141,18 @@ impl Layout {
                     if let (Some(text), Some(x), Some(y), Some(height)) =
                         (value(1), number(10), number(20), number(40))
                     {
+                        if entity.layer != "GUIDE"
+                            || text != part.label
+                            || !x.is_finite()
+                            || !y.is_finite()
+                            || !height.is_finite()
+                            || height <= 0.0
+                        {
+                            return Err(invalid(
+                                "export",
+                                format!("Invalid guide for {}", part.label),
+                            ));
+                        }
                         sheet.labels.push(Label {
                             text: text.into(),
                             center: placement_point(placement, [x, y]),
@@ -139,14 +161,77 @@ impl Layout {
                         });
                     }
                 }
+                if sheet.labels.len() != first_label + 1 {
+                    return Err(invalid(
+                        "export",
+                        format!("Expected one guide for {}", part.label),
+                    ));
+                }
             }
             pages.push(sheet);
         }
         Ok(Self {
+            packed: sheets,
             width,
             height,
             sheets: pages,
         })
+    }
+
+    pub(super) fn check_inventory(
+        &self,
+        expected: &[serde_json::Value],
+    ) -> Result<(), PluginError> {
+        let mut pending: std::collections::BTreeSet<_> =
+            expected.iter().filter_map(|label| label.as_str()).collect();
+        if pending.len() != expected.len() {
+            return Err(invalid("export", "Expected unique part labels"));
+        }
+        for label in self.sheets.iter().flat_map(|sheet| &sheet.labels) {
+            if !pending.remove(label.text.as_str()) {
+                return Err(invalid(
+                    "export",
+                    format!("Unexpected or repeated part {}", label.text),
+                ));
+            }
+        }
+        if !pending.is_empty() {
+            let missing = pending.into_iter().collect::<Vec<_>>().join(", ");
+            return Err(invalid("export", format!("Missing sheet parts: {missing}")));
+        }
+        Ok(())
+    }
+
+    pub(super) fn sheet_dxf(
+        &self,
+        index: usize,
+        percent: Option<f64>,
+        content: super::SheetDxfContent,
+    ) -> String {
+        super::single_sheet_dxf(
+            &self.packed[index],
+            index + 1,
+            self.packed.len(),
+            percent,
+            content,
+        )
+    }
+
+    pub(super) fn combined_dxf(
+        &self,
+        direction1: [f64; 3],
+        direction2: Option<[f64; 3]>,
+        usage: &[Option<f64>],
+    ) -> Vec<u8> {
+        super::multi_layout_dxf(
+            self.packed,
+            self.width,
+            self.height,
+            direction1,
+            direction2,
+            direction2.is_some(),
+            usage,
+        )
     }
 
     pub(super) fn svg(&self, margin: f64, usage: &[Option<f64>]) -> Vec<u8> {
@@ -473,7 +558,20 @@ mod tests {
                 ..PackSheet::default()
             })
             .collect();
+        let mut bad = sheets.clone();
+        bad[0].placements[0].part.label = "A-99".into();
+        assert!(Layout::new(&bad, 400.0, 600.0).is_err());
+        bad[0].placements[0].part.entities.pop();
+        assert!(Layout::new(&bad, 400.0, 600.0).is_err());
         let layout = Layout::new(&sheets, 400.0, 600.0).unwrap();
+        assert!(
+            layout
+                .check_inventory(&["A-1".into(), "A-2".into()])
+                .is_err()
+        );
+        let one = Layout::new(&sheets[..1], 400.0, 600.0).unwrap();
+        assert!(one.check_inventory(&["A-1".into()]).is_ok());
+        assert!(one.check_inventory(&["A-1".into(), "A-2".into()]).is_err());
         let svg = layout.svg(5.0, &[Some(7900.0); 2]);
         let pdf = layout.pdf().unwrap();
         let eps: Vec<_> = layout.eps().collect();
