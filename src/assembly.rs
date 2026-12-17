@@ -71,6 +71,64 @@ fn vector([x, y, z]: [f64; 3]) -> String {
     format!("({x:+.3}, {y:+.3}, {z:+.3})")
 }
 
+impl Part<'_> {
+    fn approach(&self, first_set: usize, families: [interlock::Family; 2]) -> Option<[f64; 3]> {
+        if self.set == first_set {
+            Some(families[self.set].normal.map(|v| -v))
+        } else if mixed(self) {
+            None
+        } else {
+            self.mates.values().next().copied()
+        }
+    }
+
+    fn slot_map(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.mates
+            .keys()
+            .enumerate()
+            .map(|(i, label)| (i + 1, label.as_str()))
+    }
+}
+
+pub(super) fn step_map(
+    parts: &[Part],
+    sheets: &[PackSheet],
+    families: [interlock::Family; 2],
+) -> Vec<Value> {
+    let stock: BTreeMap<_, _> = sheets
+        .iter()
+        .enumerate()
+        .flat_map(|(i, sheet)| {
+            sheet
+                .placements
+                .iter()
+                .map(move |p| (p.part.label.as_str(), (i + 1, p.rotate)))
+        })
+        .collect();
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let placement = stock.get(p.label.as_str());
+            let status = match p.path.as_deref() {
+                None => "unchecked",
+                Some("") => "clear",
+                Some(_) => "review",
+            };
+            json!({
+                "step": i + 1, "part": p.label, "station_mm": p.plane,
+                "sheet": placement.map(|v| v.0),
+                "turn_clockwise_deg": placement.map(|v| if v.1 { 90 } else { 0 }),
+                "direction_xyz": p.approach(parts[0].set, families),
+                "status": status, "warning": p.path.as_deref().filter(|s| !s.is_empty()),
+                "slots": p.slot_map().map(|(number, mate)| json!({
+                    "number":number, "mate":mate, "root_mm":p.roots.get(mate)
+                })).collect::<Vec<_>>()
+            })
+        })
+        .collect()
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -206,6 +264,9 @@ pub(super) fn guide(
             profile.as_ref()
         });
         html.push_str("</small>");
+        if let Some(dir) = p.approach(parts[0].set, families) {
+            write!(html, "<small>Approach XYZ {}</small>", vector(dir)).unwrap();
+        }
         if let Some(status) = &p.path {
             if status.is_empty() {
                 html.push_str("<small>Path clear against earlier plates</small>");
@@ -215,10 +276,8 @@ pub(super) fn guide(
         }
         if interlocked {
             let mates = p
-                .mates
-                .keys()
-                .enumerate()
-                .map(|(i, m)| format!("{} → {m}", i + 1))
+                .slot_map()
+                .map(|(i, m)| format!("{i} → {m}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             if p.mates.is_empty() {

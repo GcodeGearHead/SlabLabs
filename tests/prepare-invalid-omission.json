@@ -1,0 +1,1 @@
+{"entry":"stack","design":"two-body.sc","params":{"body":"Target","size_mode":"Per axis","size_x_mm":60,"size_y_mm":70,"size_z_mm":24,"distribution":"count","slice_count":12,"omit_slices_a":"9"},"expect":{"error":"invalid_input","message":"within 1-8"}}

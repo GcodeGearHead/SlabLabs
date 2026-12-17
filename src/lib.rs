@@ -103,7 +103,9 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         let Ok(values) = serde_json::from_str::<Value>(&values) else {
             return Ok("{}".into());
         };
+        HOST_CALLS.set(0);
         let mut patches = serde_json::Map::new();
+        patches.insert("review_revision".into(), json!({"visible":false}));
         patches.insert(
             "spacing_auto_reference_mm".into(),
             json!({"visible": false}),
@@ -195,16 +197,7 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         let Some(bodies) = design.get("bodies").and_then(Value::as_array) else {
             return Ok(Value::Object(patches).to_string());
         };
-        let body = if let Some(name) = body_name {
-            bodies
-                .iter()
-                .find(|b| b.get("name").and_then(Value::as_str) == Some(name))
-        } else if bodies.len() == 1 {
-            bodies.first()
-        } else {
-            None
-        };
-        let Some(body) = body else {
+        let Ok(body) = select_body(bodies, body_name) else {
             return Ok(Value::Object(patches).to_string());
         };
         if is_mesh_body(body) {
@@ -287,6 +280,38 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             patches.insert(
                 "assembly_interlock_status".into(),
                 json!({"enabled": false, "hint": hint}),
+            );
+        }
+        if values["accept_interlock_errors"] == true {
+            let mut effective = values.clone();
+            for (key, patch) in &patches {
+                if let Some(value) = patch.get("value") {
+                    effective[key] = value.clone();
+                }
+            }
+            let revision = job_revision(&design, body, &effective).unwrap_or_default();
+            if revision.is_empty() || check_review(&values, &revision).is_err() {
+                patches.insert(
+                    "accept_interlock_errors".into(),
+                    json!({"visible":second_enabled,"value":false}),
+                );
+                patches.insert(
+                    "review_revision".into(),
+                    json!({"visible":false,"value":""}),
+                );
+            } else {
+                patches.insert(
+                    "review_revision".into(),
+                    json!({"visible":false,"value":revision}),
+                );
+            }
+        } else if values["review_revision"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+        {
+            patches.insert(
+                "review_revision".into(),
+                json!({"visible":false,"value":""}),
             );
         }
         Ok(Value::Object(patches).to_string())
@@ -444,20 +469,258 @@ fn size_factors(params: &Value, body: &Value) -> Result<Option<[f64; 3]>, Plugin
     Ok(Some(factors))
 }
 
-fn run_stack(params: &Value) -> Result<String, PluginError> {
-    let mut created = Vec::new();
-    let result = run_stack_work(params, &mut created);
-    if result.is_err() && !created.is_empty() {
-        let _ = delete_bodies(&created);
+const LINEAR_MM: f64 = 0.001;
+const DEFAULT_REPAIR_MM: f64 = 0.01;
+const HOST_LIMIT: usize = 5000;
+const CLEANUP_RESERVE: usize = 16;
+
+fn validate_inputs(params: &Value) -> Result<(), PluginError> {
+    let fields = params
+        .as_object()
+        .ok_or_else(|| invalid("params", "expected an object"))?;
+    for (name, value) in fields {
+        if (name.ends_with("_mm") || name.ends_with("_deg"))
+            && !value.as_f64().is_some_and(f64::is_finite)
+        {
+            return Err(invalid(name, "expected a finite number"));
+        }
     }
-    result
+    Ok(())
 }
 
-fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, PluginError> {
-    let preview = run_json("plugin.preview", json!({}))?
-        .get("preview")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+fn job_revision(design: &Value, body: &Value, params: &Value) -> Result<String, PluginError> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    if design["units"] != "mm" {
+        return Err(invalid(
+            "body",
+            "Confirm model scale and set the document units to mm before slicing.",
+        ));
+    }
+    let revision = design["revision"]
+        .as_u64()
+        .ok_or_else(|| invalid("body", "Missing document revision. Reopen the design."))?;
+    let mut hash = DefaultHasher::new();
+    revision.hash(&mut hash);
+    design["name"].to_string().hash(&mut hash);
+    body.to_string().hash(&mut hash);
+    let mut settings = params.clone();
+    if let Some(fields) = settings.as_object_mut() {
+        for key in [
+            "review_revision",
+            "accept_interlock_errors",
+            "assembly_interlock_status",
+            "spacing_auto_reference_mm",
+            "set2_spacing_auto_reference_mm",
+        ] {
+            fields.remove(key);
+        }
+    }
+    settings.to_string().hash(&mut hash);
+    Ok(format!("{revision}-{:016x}", hash.finish()))
+}
+
+fn check_review(params: &Value, revision: &str) -> Result<(), PluginError> {
+    if params["accept_interlock_errors"] == true
+        && params["review_revision"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && id != revision)
+    {
+        return Err(invalid(
+            "accept_interlock_errors",
+            "Source or settings changed. Preview again and review the current interlock errors.",
+        ));
+    }
+    Ok(())
+}
+
+fn preview_mode(reply: &Value) -> Result<bool, PluginError> {
+    reply["preview"].as_bool().ok_or_else(|| {
+        invalid(
+            "plugin.preview",
+            "Missing preview state. No output generated.",
+        )
+    })
+}
+
+fn check_budget(used: usize, cancelled: bool) -> Result<(), PluginError> {
+    if cancelled {
+        return Err(PluginError::Cancelled);
+    }
+    if used >= HOST_LIMIT - CLEANUP_RESERVE {
+        return Err(PluginError::LimitExceeded(
+            "SlabLabs host_calls reserve reached. Reduce the slice count or requested outputs."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+thread_local! {
+    static HOST_CALLS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+fn cancel_sketch() {
+    HOST_CALLS.set(HOST_CALLS.get() + 1);
+    let _ = commands::run("sketch.cancel", "{}");
+}
+
+fn checkpoint(force: bool) -> Result<(), PluginError> {
+    let used = HOST_CALLS.get();
+    check_budget(used, false)?;
+    let poll = force || used % 32 == 0;
+    let cancelled = poll && craft::plugin::control::cancelled();
+    check_budget(used + usize::from(poll), cancelled)?;
+    HOST_CALLS.set(used + 1 + usize::from(poll));
+    Ok(())
+}
+
+fn precise_mm(x: f64) -> bool {
+    x.is_finite() && x.abs() * f64::EPSILON <= LINEAR_MM
+}
+
+fn linear_match(a: f64, b: f64) -> bool {
+    precise_mm(a) && precise_mm(b) && (a - b).abs() <= LINEAR_MM
+}
+
+fn compensated_width(nominal: f64, fit: f64, kerf: f64) -> f64 {
+    nominal + fit - kerf
+}
+
+fn parallel_normals(sin: f64) -> bool {
+    sin.abs() <= 0.01_f64.to_radians().sin()
+}
+
+fn repair_pairs(ends: &[[f64; 2]], limit: f64) -> Result<Vec<(usize, usize, f64)>, PluginError> {
+    let mut pairs = Vec::new();
+    for (i, p) in ends.iter().enumerate() {
+        if !p.iter().copied().all(precise_mm) {
+            return Err(invalid(
+                "section",
+                "Endpoint precision exceeds the mm tolerance",
+            ));
+        }
+        let mut candidates = ends
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(j, q)| (j, (p[0] - q[0]).hypot(p[1] - q[1])))
+            .filter(|(_, gap)| *gap <= limit);
+        let Some((j, gap)) = candidates.next() else {
+            return Err(invalid(
+                "section",
+                format!("Open endpoint has no partner within {limit} mm"),
+            ));
+        };
+        if candidates.next().is_some() {
+            return Err(invalid(
+                "section",
+                "Ambiguous contour repair. Check nearby openings.",
+            ));
+        }
+        if i < j {
+            pairs.push((i, j, gap));
+        }
+    }
+    Ok(pairs)
+}
+
+fn select_body<'a>(bodies: &'a [Value], requested: Option<&str>) -> Result<&'a Value, PluginError> {
+    match requested.filter(|name| !name.trim().is_empty()) {
+        Some(name) => {
+            let mut matching = bodies.iter().filter(|body| body["name"] == name);
+            let body = matching
+                .next()
+                .ok_or_else(|| invalid("body", format!("body {name} was not found")))?;
+            if matching.next().is_some() {
+                return Err(invalid(
+                    "body",
+                    "More than one body has this name. Rename the selected body.",
+                ));
+            }
+            Ok(body)
+        }
+        None => match bodies {
+            [only] => Ok(only),
+            [] => Err(invalid("body", "No body available for slicing")),
+            _ => Err(invalid(
+                "body",
+                "enter the body name; this design has more than one body",
+            )),
+        },
+    }
+}
+
+struct SlicePlan {
+    positions: Vec<f64>,
+    spacing: Option<f64>,
+    omitted: std::collections::HashSet<usize>,
+    capacity: usize,
+}
+
+fn slice_plan(
+    params: &Value,
+    min: [f64; 3],
+    max: [f64; 3],
+    direction: [f64; 3],
+    thickness: f64,
+    second: bool,
+) -> Result<SlicePlan, PluginError> {
+    let (distribution, spacing, count, omit) = if second {
+        (
+            "set2_distribution",
+            "set2_spacing_mm",
+            "set2_slice_count",
+            "omit_slices_b",
+        )
+    } else {
+        ("distribution", "spacing_mm", "slice_count", "omit_slices_a")
+    };
+    let (positions, spacing) = slice_positions(
+        params,
+        min,
+        max,
+        direction,
+        distribution,
+        spacing,
+        count,
+        thickness,
+    )?;
+    let omitted = parse_slice_omissions(params, omit, positions.len())?;
+    let (low, high) = projected_bounds(min, max, direction);
+    let capacity = ((high - low) / thickness).floor() as usize;
+    Ok(SlicePlan {
+        positions,
+        spacing,
+        omitted,
+        capacity,
+    })
+}
+
+fn order_stack_islands(islands: &mut [SliceIsland]) {
+    islands.sort_by(|a, b| {
+        let p = &a.profile;
+        let q = &b.profile;
+        p.min_x
+            .total_cmp(&q.min_x)
+            .then_with(|| p.min_y.total_cmp(&q.min_y))
+            .then_with(|| p.max_x.total_cmp(&q.max_x))
+            .then_with(|| p.max_y.total_cmp(&q.max_y))
+            .then_with(|| a.names.cmp(&b.names))
+    });
+}
+
+fn run_stack(params: &Value) -> Result<String, PluginError> {
+    HOST_CALLS.set(0);
+    validate_inputs(params)?;
+    let repair_limit = nonnegative(params, "repair_limit_mm", DEFAULT_REPAIR_MM)?;
+    if repair_limit > 0.2 {
+        return Err(invalid(
+            "repair_limit_mm",
+            "maximum repair distance is 0.2 mm",
+        ));
+    }
+    let preview = preview_mode(&run_json("plugin.preview", json!({}))?)?;
+    // The host discards failed edits and scratch previews. Never delete prior bodies by name.
     let thickness = material_thickness(params)?;
     let second_enabled = params
         .get("set2_enabled")
@@ -475,7 +738,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     };
     let kerf = nonnegative(params, "kerf_mm", 0.05)?;
     let fit_tolerance = number(params, "fit_tolerance_mm", 0.0)?;
-    let hole_diameter = rod_diameter + fit_tolerance - kerf;
+    let hole_diameter = compensated_width(rod_diameter, fit_tolerance, kerf);
     if connect_slices && (!hole_diameter.is_finite() || hole_diameter <= 0.0) {
         return Err(invalid(
             "fit_tolerance_mm",
@@ -507,24 +770,15 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .get("body")
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty());
-    let body = if let Some(name) = requested_body {
-        bodies
-            .iter()
-            .find(|b| b.get("name").and_then(Value::as_str) == Some(name))
-            .ok_or_else(|| invalid("body", format!("body `{name}` was not found")))?
-    } else if bodies.len() == 1 {
-        &bodies[0]
-    } else {
-        return Err(invalid(
-            "body",
-            "enter the body name; this design has more than one body",
-        ));
-    };
+    let body = select_body(bodies, requested_body)?;
     let body_name = body
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("body", "body has no name"))?;
     let body_name = body_name.to_string();
+    let revision = job_revision(&design, body, params)?;
+    check_review(params, &revision)?;
+    bbox(body)?;
     let scale = size_factors(params, body)?;
     let hollowed = params
         .get("hollow_model")
@@ -608,63 +862,55 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .get("bodies")
         .and_then(Value::as_array)
         .ok_or_else(|| invalid("body", "SolidCraft did not return prepared body bounds"))?;
-    let body = bodies
-        .iter()
-        .find(|body| body.get("name").and_then(Value::as_str) == Some(&body_name))
-        .ok_or_else(|| {
-            invalid(
-                "body",
-                format!("body `{body_name}` was not found after model preparation"),
-            )
-        })?;
+    let body = select_body(bodies, Some(&body_name))?;
     let (min, max) = bbox(body)?;
     let model_size = std::array::from_fn::<_, 3, _>(|axis| max[axis] - min[axis]);
     if let Some(expected) = expected_size {
-        if model_size.iter().zip(expected).any(|(actual, target)| {
-            !actual.is_finite() || (actual - target).abs() > 1e-6 * target.max(1.0)
-        }) {
+        if model_size
+            .iter()
+            .zip(expected)
+            .any(|(actual, target)| !linear_match(*actual, target))
+        {
             return Err(invalid(
                 "size_mode",
                 "SolidCraft did not produce the requested world dimensions for this body",
             ));
         }
     }
+    let first = slice_plan(params, min, max, direction1, thickness, false)?;
+    let second = direction2
+        .map(|direction| slice_plan(params, min, max, direction, thickness, true))
+        .transpose()?;
+    let max_slices = [
+        first.capacity,
+        second.as_ref().map_or(0, |plan| plan.capacity),
+    ];
+    let SlicePlan {
+        positions: positions1,
+        spacing: effective1,
+        omitted: omitted1,
+        ..
+    } = first;
+    let (positions2, effective2, omitted2) = second
+        .map(|plan| (plan.positions, plan.spacing, plan.omitted))
+        .unwrap_or_default();
+    if omitted1.len() == positions1.len() {
+        return Err(invalid(
+            "omit_slices_a",
+            "Set A: All planned slices are omitted. Retain at least one slice.",
+        ));
+    }
+    if second_enabled && omitted2.len() == positions2.len() {
+        return Err(invalid(
+            "omit_slices_b",
+            "Set B: All planned slices are omitted. Retain at least one slice.",
+        ));
+    }
     let mesh_value = run_json("model.mesh", json!({"body":&body_name,"tolerance":0.05}))?;
     let components = run_json("component.list", json!({"bodies":true,"compact":false}))?;
     let mesh = mesh_geometry(&mesh_value, &components, min, max)?;
     let slice_center = bbox_center(min, max);
     let (slice_axis_low, slice_axis_high) = projected_bounds(min, max, direction1);
-    let (positions1, effective1) = slice_positions(
-        params,
-        min,
-        max,
-        direction1,
-        "distribution",
-        "spacing_mm",
-        "slice_count",
-        thickness,
-    )?;
-    let (positions2, effective2) = if let Some(direction2) = direction2 {
-        let (positions, effective) = slice_positions(
-            params,
-            min,
-            max,
-            direction2,
-            "set2_distribution",
-            "set2_spacing_mm",
-            "set2_slice_count",
-            thickness,
-        )?;
-        (positions, effective)
-    } else {
-        (Vec::new(), None)
-    };
-    let omitted1 = parse_slice_omissions(params, "omit_slices_a", positions1.len())?;
-    let omitted2 = if second_enabled {
-        parse_slice_omissions(params, "omit_slices_b", positions2.len())?
-    } else {
-        std::collections::HashSet::new()
-    };
     let axes1 = plane_axes(direction1, number(params, "rotation_z_deg", 90.0)?);
     let axes2 = if let Some(direction) = direction2 {
         plane_axes(direction, number(params, "set2_rotation_z_deg", 0.0)?)
@@ -729,7 +975,12 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     .into_iter()
     .any(|enabled| enabled);
     let layout_requested = create_editable_layout || export_assembly || sheet_exports_requested;
-    let capture_layout = !preview && layout_requested;
+    let preview_step = if preview {
+        integer(params, "assembly_step", 0)?
+    } else {
+        0
+    };
+    let capture_layout = (!preview || preview_step > 0) && layout_requested;
     let capture_profiles = capture_layout || preview || !second_enabled || joint_geometry.is_some();
     let mut set1 = create_slice_set(
         &body_name,
@@ -742,11 +993,16 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         capture_profiles,
         hollowed,
         &omitted1,
-        created,
+        repair_limit,
         &mut sketches,
         &mut generated_features,
         &mut slice_diagnostics,
         None,
+        if !second_enabled && !connect_slices && !hollowed {
+            preview_step
+        } else {
+            0
+        },
     )?;
     let mut set2 = if let Some(direction2) = direction2 {
         // When both sets use the same oriented planes and stock thickness, a
@@ -764,15 +1020,21 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             capture_profiles,
             hollowed,
             &omitted2,
-            created,
+            repair_limit,
             &mut sketches,
             &mut generated_features,
             &mut slice_diagnostics,
             reusable,
+            0,
         )?
     } else {
         Vec::new()
     };
+    if !second_enabled {
+        for slice in &mut set1 {
+            order_stack_islands(&mut slice.islands);
+        }
+    }
     if !set1.is_empty() || !set2.is_empty() {
         diagnose_thin_slices(
             &set1,
@@ -783,15 +1045,67 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             &mut slice_diagnostics,
         )?;
     }
-    if set1.is_empty() && set2.is_empty() {
-        let warning = slice_diagnostic_summary(&slice_diagnostics);
+    let sections = |sets: [&[SliceBody]; 2]| {
+        let mut labels = Vec::new();
+        for (set, slices) in ['A', 'B'].into_iter().zip(sets) {
+            for slice in slices {
+                let count = if slice.islands.is_empty() {
+                    slice.body_names.len()
+                } else {
+                    slice.islands.len()
+                };
+                for index in 0..count {
+                    labels.push(slice_part_label(set, slice, index));
+                }
+            }
+        }
+        let mut result = serde_json::Map::new();
+        result.insert("slice_sets".into(), json!([sets[0].len(), sets[1].len()]));
+        result.insert(
+            "planned_slices".into(),
+            json!([positions1.len(), positions2.len()]),
+        );
+        result.insert("max_slices".into(), json!(max_slices));
+        result.insert("job_revision".into(), json!(revision));
+        result.insert("body".into(), json!(body_name));
+        result.insert(
+            "slice_diagnostics".into(),
+            json!(slice_diagnostics_json(&slice_diagnostics)),
+        );
+        result.insert("units".into(), json!("mm"));
+        result.insert(
+            "stack_labels".into(),
+            if second_enabled {
+                json!([])
+            } else {
+                json!(&labels)
+            },
+        );
+        result.insert("part_labels".into(), json!(labels));
+        result
+    };
+    if set1.is_empty() || (second_enabled && set2.is_empty()) {
+        let mut warning = slice_diagnostic_summary(&slice_diagnostics);
+        if second_enabled {
+            let missing = match (set1.is_empty(), set2.is_empty()) {
+                (true, true) => "Sets A and B",
+                (true, _) => "Set A",
+                _ => "Set B",
+            };
+            warning = format!(
+                "{missing} missing usable sections. Adjust angles, spacing or omissions. {warning}"
+            );
+        }
         if preview {
-            return Ok(json!({"preview": true, "body": body_name, "slice_sets": [0, 0], "planned_slices": [positions1.len(), positions2.len()], "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "warning": warning}).to_string());
+            let mut result = sections([&set1, &set2]);
+            result.insert("preview".into(), json!(true));
+            result.insert("warning".into(), json!(warning));
+            return Ok(Value::Object(result).to_string());
         }
         return Err(PluginError::Unsupported(if warning.is_empty() {
             "No slices were generated.".into()
         } else {
-            format!("No slices were generated. {warning}")
+            warning
         }));
     }
     let mut interlock_warning = String::new();
@@ -804,7 +1118,6 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             geometry,
             thickness,
             capture_layout || check_paths,
-            created,
             &mut sketches,
             &mut generated_features,
         )?;
@@ -847,17 +1160,11 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
                 )
             }),
             report.rejected.first().map(|crossing| {
-                let name = |set: usize| {
-                    crossing["bodies"][set][0]
-                        .as_str()
-                        .unwrap_or("unknown part")
-                };
+                let id = crossing["joint_id"].as_str().unwrap_or("unknown joint");
                 let reason = crossing["reason"].as_str().unwrap_or("unknown reason");
                 format!(
-                    "{} unverified crossing(s). First: {} with {} ({reason}).",
-                    report.rejected.len(),
-                    name(0),
-                    name(1)
+                    "{} unverified crossing(s). First: {id} ({reason}).",
+                    report.rejected.len()
                 )
             }),
             report.interferences.first().map(|overlap| {
@@ -925,6 +1232,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         highlight_interlock_warnings(&warning_bodies)?;
         Some(json!({
             "joints": report.joints,
+            "joint_ids": report.joint_ids,
             "rejected_joints": report.rejected.len(),
             "rejected_crossings": report.rejected,
             "unjoined_parts": unjoined,
@@ -989,6 +1297,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         None
     };
     if !interlock_warning.is_empty() {
+        checkpoint(false)?;
         craft::plugin::log::log(craft::plugin::log::Level::Warn, &interlock_warning);
     }
     let unsupported_islands = if second_enabled {
@@ -1070,10 +1379,74 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         }
     }
 
+    let Value::Object(mut run_result) = json!({
+        "directions": [direction1, direction2], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
+        "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
+        "model_size_mm": model_size,
+        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
+        "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning),
+        "insertion": insertion, "interlocking": interlocking
+    }) else {
+        unreachable!()
+    };
+    run_result.extend(sections([&set1, &set2]));
+    let add_steps = |result: &mut serde_json::Map<String, Value>, sheets: &[PackSheet]| {
+        if !check_paths && preview_step == 0 {
+            return;
+        }
+        let steps = assembly::step_map(&plan, sheets, [family1, family2.unwrap_or(family1)]);
+        if preview_step > 0 && !steps.is_empty() {
+            let current = &steps[preview_step.min(steps.len()) - 1];
+            result.get_mut("assembly").unwrap()["current_step"] = current.clone();
+            let location = current["sheet"].as_u64().map_or_else(String::new, |sheet| {
+                format!(
+                    " · Sheet {sheet:03} · Turn {}° clockwise",
+                    current["turn_clockwise_deg"]
+                )
+            });
+            let slots = current["slots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|slot| {
+                    format!(
+                        "{} → {}",
+                        slot["number"],
+                        slot["mate"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let message = format!(
+                "Step {} of {} · {}{location} · Approach XYZ {} · {}{}",
+                current["step"],
+                steps.len(),
+                current["part"].as_str().unwrap_or_default(),
+                current["direction_xyz"],
+                current["warning"]
+                    .as_str()
+                    .unwrap_or_else(|| current["status"].as_str().unwrap_or_default()),
+                if slots.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · Slots {slots}")
+                }
+            );
+            craft::plugin::log::log(
+                craft::plugin::log::Level::Info,
+                &message.chars().take(450).collect::<String>(),
+            );
+        }
+        result.insert(
+            "assembly_steps".into(),
+            json!(plan.iter().map(|p| &p.label).collect::<Vec<_>>()),
+        );
+        result.insert("assembly_map".into(), Value::Array(steps));
+    };
     if preview {
         let mut hidden_bodies = vec![body_name.clone()];
         let assembly = {
-            let step = integer(params, "assembly_step", 0)?;
+            let step = preview_step;
             let parts: Vec<_> = plan
                 .iter()
                 .map(|part| (&part.label, &part.island.names))
@@ -1112,35 +1485,33 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
                 json!({"visible": false, "items": sketches}),
             )?;
         }
+        checkpoint(true)?;
         commands::run("view.fit", "{}")?;
-        return Ok(json!({"preview": true, "assembly": assembly, "insertion": insertion, "interlocking": interlocking, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning)}).to_string());
+        run_result.insert("preview".into(), json!(true));
+        run_result.insert("assembly".into(), json!(assembly));
+        if !capture_layout {
+            add_steps(&mut run_result, &[]);
+            return Ok(Value::Object(run_result).to_string());
+        }
     }
 
-    let export_blocked = sheet_exports_requested
+    let export_blocked = !preview
+        && sheet_exports_requested
         && interlock_errors
         && !params["accept_interlock_errors"].as_bool().unwrap_or(false);
     let export_block_reason = "Sheet files withheld. Resolve the interlock errors or enable Allow export with interlock errors under Assembly.";
     if export_blocked {
+        checkpoint(false)?;
         craft::plugin::log::log(craft::plugin::log::Level::Warn, export_block_reason);
     }
-    let Value::Object(mut run_result) = json!({
-        "body": body_name, "directions": [direction1, direction2], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
-        "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
-        "model_size_mm": model_size,
-        "slice_sets": [set1.len(),set2.len()], "planned_slices": [positions1.len(),positions2.len()],
-        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
-        "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning),
-        "insertion": insertion, "interlocking": interlocking
-    }) else {
-        unreachable!()
-    };
     run_result.insert("component".into(), json!(OUTPUT_COMPONENT));
     run_result.insert("export_formats".into(), json!({"assembly": export_assembly, "individual": !export_blocked && export_individual, "combined": !export_blocked && export_combined, "zip": !export_blocked && export_zip, "preview_svg": !export_blocked && export_preview_svg, "pdf": !export_blocked && export_pdf, "eps": !export_blocked && export_eps}));
     if export_blocked {
         run_result.insert("export_blocked".into(), json!(export_block_reason));
     }
     if !create_editable_layout && !export_assembly && (!sheet_exports_requested || export_blocked) {
-        finish_slices(generated_features, sketches, created)?;
+        add_steps(&mut run_result, &[]);
+        finish_slices(generated_features, sketches)?;
         run_result.extend([
             ("sections_written".into(), json!(0)),
             ("sheets".into(), json!(0)),
@@ -1165,6 +1536,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
 
     let mut parts = Vec::new();
     let mut skipped = 0usize;
+    let mut recovered_parts = Vec::new();
     for (set_slices, set_index) in [(&set1, 'A'), (&set2, 'B')] {
         for (slice_index, slice) in set_slices.iter().enumerate() {
             if slice.profile.is_none() {
@@ -1177,6 +1549,41 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
                 skipped += 1;
                 continue;
             }
+            // A fitted curve can extend beyond the trimmed region. Recover the
+            // whole slice because host bodies need not follow sketch region order.
+            let mut actual;
+            let slice = if !second_enabled
+                && !connect_slices
+                && slice
+                    .islands
+                    .iter()
+                    .any(|island| part_material_area(&island.profile).is_none())
+            {
+                actual = slice.clone();
+                let origin = family1.normal.map(|axis| axis * slice.plane_offset_mm);
+                interlock::capture_cut_profiles(&mut actual, family1, origin, set_index)?;
+                if actual.islands.len() != slice.islands.len()
+                    || actual
+                        .islands
+                        .iter()
+                        .any(|island| part_material_area(&island.profile).is_none())
+                {
+                    return Err(invalid(
+                        "section",
+                        format!(
+                            "Cannot verify {set_index}-{}. Adjust the slice angle or spacing.",
+                            slice.slice_number
+                        ),
+                    ));
+                }
+                order_stack_islands(&mut actual.islands);
+                recovered_parts.extend(
+                    (0..actual.islands.len()).map(|i| slice_part_label(set_index, &actual, i)),
+                );
+                &actual
+            } else {
+                slice
+            };
             for (island_index, island) in slice.islands.iter().enumerate() {
                 let mut part = island.profile.clone();
                 part.slice = slice.slice_number;
@@ -1235,8 +1642,8 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .unwrap_or("rectangles");
     let mut sheets = pack_parts(parts, usable_width, usable_height, margin, part_spacing)?;
     let rectangle_sheet_count = sheets.len();
-    match nesting_method {
-        "rectangles" => {}
+    let nesting_fallback = match nesting_method {
+        "rectangles" => None,
         "contours" => compact_sheets(
             &mut sheets,
             usable_width,
@@ -1245,6 +1652,20 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             part_spacing,
         ),
         _ => return Err(invalid("nesting_method", "unknown nesting method")),
+    };
+    add_steps(&mut run_result, &sheets);
+    if preview {
+        run_result.remove("component");
+        run_result.remove("export_formats");
+        return Ok(Value::Object(run_result).to_string());
+    }
+    let mut rectangular_parts = Vec::new();
+    if nesting_method == "contours" && rectangle_sheet_count > 1 {
+        for placement in sheets.iter().flat_map(|sheet| &sheet.placements) {
+            if contour_outline(&placement.part).is_none() {
+                rectangular_parts.push(&placement.part.label);
+            }
+        }
     }
     let stock_area = sheet_width * sheet_height;
     let sheet_usage: Vec<_> = sheets
@@ -1257,21 +1678,22 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .collect();
     let total_area = sheet_usage.iter().copied().sum::<Option<f64>>();
     let total_stock_area = stock_area * sheets.len() as f64;
+    let layout = sheet_export::Layout::new(&sheets, sheet_width, sheet_height)?;
+    layout.check_inventory(run_result["part_labels"].as_array().unwrap())?;
     let individual_files = || {
         sheets
             .iter()
             .enumerate()
-            .map(|(i, s)| {
+            .map(|(i, _)| {
                 (
                     format!("{prefix}-sheet-{:03}.dxf", i + 1),
-                    single_sheet_dxf(
-                        s,
-                        i + 1,
-                        sheets.len(),
-                        utilization_percent(sheet_usage[i], stock_area),
-                        SheetDxfContent::All,
-                    )
-                    .into_bytes(),
+                    layout
+                        .sheet_dxf(
+                            i,
+                            utilization_percent(sheet_usage[i], stock_area),
+                            SheetDxfContent::All,
+                        )
+                        .into_bytes(),
                 )
             })
             .collect::<Vec<_>>()
@@ -1289,33 +1711,27 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             interlock_errors || run_result["insertion"]["clear"] == false,
         );
         outputs.push((format!("{prefix}-assembly.html"), guide.into_bytes()));
-        run_result.insert(
-            "assembly_steps".into(),
-            json!(plan.iter().map(|p| &p.label).collect::<Vec<_>>()),
-        );
     }
-    if !export_blocked && export_individual {
-        outputs.extend(individual_files());
-    }
+    let archive = if !export_blocked && (export_individual || export_zip) {
+        let files = individual_files();
+        let archive = export_zip.then(|| zip_store(&files));
+        if export_individual {
+            outputs.extend(files);
+        }
+        archive
+    } else {
+        None
+    };
     if !export_blocked && export_combined {
         outputs.push((
             format!("{prefix}-all-sheets.dxf"),
-            multi_layout_dxf(
-                &sheets,
-                sheet_width,
-                sheet_height,
-                direction1,
-                direction2,
-                second_enabled,
-                &sheet_usage,
-            ),
+            layout.combined_dxf(direction1, direction2, &sheet_usage),
         ));
     }
-    if !export_blocked && export_zip {
-        outputs.push((format!("{prefix}.zip"), zip_store(&individual_files())));
+    if let Some(bytes) = archive {
+        outputs.push((format!("{prefix}.zip"), bytes));
     }
     if !export_blocked && (export_preview_svg || export_pdf || export_eps) {
-        let layout = sheet_export::Layout::new(&sheets, sheet_width, sheet_height)?;
         if export_preview_svg {
             outputs.push((
                 format!("{prefix}-layout.svg"),
@@ -1334,10 +1750,10 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             );
         }
     }
-    finish_slices(generated_features, sketches, created)?;
+    finish_slices(generated_features, sketches)?;
     let nested_layout = if create_editable_layout {
         Some(create_nested_sheet_layout(
-            &sheets,
+            &layout,
             &sheet_usage,
             stock_area,
             sheet_width,
@@ -1347,13 +1763,35 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     } else {
         None
     };
-    for (name, bytes) in &outputs {
-        files::write_file("exports", name, bytes.as_slice())?;
+    hide_source(&body_name)?;
+    check_budget(HOST_CALLS.get().saturating_add(outputs.len() * 2), false)?;
+    for (index, (name, bytes)) in outputs.iter().enumerate() {
+        let result =
+            checkpoint(true).and_then(|_| files::write_file("exports", name, bytes.as_slice()));
+        if let Err(error) = result {
+            if index == 0 {
+                return Err(error);
+            }
+            return Err(PluginError::Unsupported(format!(
+                "{}. Export interrupted after {index} writes. Check these outstanding files: {}",
+                plugin_error_message(&error),
+                outputs[index..]
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
     }
     let Value::Object(export_result) = json!({
         "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height],
         "nested_layout": nested_layout,
+        "recovered_sheet_parts": recovered_parts,
+        "sheet_margin_mm": margin, "part_spacing_mm": part_spacing,
         "nesting_method": nesting_method,
+        "nesting_fallback": nesting_fallback,
+        "nesting_rectangular_parts": rectangular_parts,
+        "rectangle_sheet_count": rectangle_sheet_count,
         "nesting_sheets_saved": rectangle_sheet_count - sheets.len(),
         "material_utilization": {
             "part_area_mm2": total_area,
@@ -1372,7 +1810,6 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         unreachable!()
     };
     run_result.extend(export_result);
-    hide_source(&body_name)?;
     if export_assembly {
         let status = if interlock_errors || run_result["insertion"]["clear"] == false {
             "Review only. Resolve interlock errors before assembly."
@@ -1390,6 +1827,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
 const OUTPUT_COMPONENT: &str = "SlabLabs Output";
 
 fn hide_source(body: &str) -> Result<(), PluginError> {
+    checkpoint(true)?;
     run_json(
         "browser.visibility",
         json!({"visible": false, "items": [body]}),
@@ -1400,7 +1838,6 @@ fn hide_source(body: &str) -> Result<(), PluginError> {
 fn finish_slices(
     generated_features: Vec<String>,
     sketches: Vec<String>,
-    created: &mut Vec<String>,
 ) -> Result<(), PluginError> {
     let component = run_json(
         "component.create",
@@ -1414,7 +1851,6 @@ fn finish_slices(
             json!({"features":features,"component":component["component"]}),
         )?;
     }
-    created.clear();
     Ok(())
 }
 
@@ -1455,7 +1891,14 @@ fn slice_positions(
     {
         "spacing" => {
             let spacing = positive(params, spacing_key, 3.0)?.max(thickness);
-            let n = ((extent - thickness) / spacing).floor() as usize + 1;
+            let intervals = ((extent - thickness) / spacing).floor();
+            if intervals >= HOST_LIMIT as f64 {
+                return Err(invalid(
+                    spacing_key,
+                    "too many planes for the host_calls budget. Increase spacing.",
+                ));
+            }
+            let n = intervals as usize + 1;
             let occupied = thickness + spacing * n.saturating_sub(1) as f64;
             let first = low + (extent - occupied) / 2.0 + thickness / 2.0;
             Ok((evenly_from(first, spacing, n), Some(spacing)))
@@ -1467,8 +1910,14 @@ fn slice_positions(
             }
             let fit = (extent / thickness).floor().max(1.0) as usize;
             let n = requested.min(fit);
+            if n > HOST_LIMIT {
+                return Err(invalid(
+                    count_key,
+                    "too many planes for the host_calls budget. Reduce count.",
+                ));
+            }
             if n == 1 {
-                Ok((vec![(low + high) / 2.0], None))
+                Ok((vec![low + (high - low) / 2.0], None))
             } else {
                 let pitch = (extent - thickness) / (n - 1) as f64;
                 Ok((evenly_from(low + thickness / 2.0, pitch, n), Some(pitch)))
@@ -1738,6 +2187,7 @@ fn mesh_section_loops(
     axes: ([f64; 3], [f64; 3]),
     offset: f64,
 ) -> Option<Vec<Vec<[f64; 2]>>> {
+    // Triangle intersections need stricter matching than nominal dimensional checks.
     const JOIN_MM: f64 = 1e-5;
     let distances: Vec<_> = mesh
         .positions
@@ -1763,6 +2213,9 @@ fn mesh_section_loops(
             let fraction = distances[i] / (distances[i] - distances[j]);
             let world = std::array::from_fn(|axis| a[axis] + fraction * (b[axis] - a[axis]));
             let point = [dot(world, axes.0), dot(world, axes.1)];
+            if !point.iter().copied().all(precise_mm) {
+                return None;
+            }
             let x = (point[0] / JOIN_MM).floor() as i64;
             let y = (point[1] / JOIN_MM).floor() as i64;
             let existing = (-1..=1)
@@ -2121,6 +2574,46 @@ fn projected_box_spans(min: [f64; 3], max: [f64; 3], axes: ([f64; 3], [f64; 3]))
     (high[0] - low[0], high[1] - low[1])
 }
 
+// A closed box has two triangles on each of its six bounding planes.
+fn box_sections_repeat(mesh: &MeshGeometry, normal: [f64; 3]) -> bool {
+    if mesh.triangles.len() != 12 || !normal.iter().any(|v| v.abs() > 1. - 1e-14) {
+        return false;
+    }
+    let mut faces = [0; 6];
+    let bounds = [0, 1, 2].map(|i| {
+        mesh.positions
+            .iter()
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], p| {
+                [lo.min(p[i]), hi.max(p[i])]
+            })
+    });
+    for tri in &mesh.triangles {
+        let points = tri.map(|idx| mesh.positions[idx]);
+        let mut face = None;
+        for axis in 0..3 {
+            let [lo, hi] = bounds[axis];
+            if hi - lo <= LINEAR_MM
+                || points
+                    .iter()
+                    .any(|p| (p[axis] - lo).abs().min((p[axis] - hi).abs()) > 1e-8)
+            {
+                return false;
+            }
+            if points
+                .iter()
+                .all(|p| (p[axis] - points[0][axis]).abs() < 1e-8)
+            {
+                face = Some(2 * axis + usize::from((points[0][axis] - hi).abs() < 1e-8));
+            }
+        }
+        let Some(face) = face else {
+            return false;
+        };
+        faces[face] += 1;
+    }
+    faces == [2; 6]
+}
+
 fn create_slice_set(
     source: &str,
     mesh: &MeshGeometry,
@@ -2132,13 +2625,15 @@ fn create_slice_set(
     capture: bool,
     hollowed: bool,
     omitted: &std::collections::HashSet<usize>,
-    created: &mut Vec<String>,
+    repair_limit: f64,
     sketches: &mut Vec<String>,
     generated_features: &mut Vec<String>,
     diagnostics: &mut Vec<SliceDiagnostic>,
     reusable: Option<&[SliceBody]>,
+    preview_step: usize,
 ) -> Result<Vec<SliceBody>, PluginError> {
-    let mut slices = Vec::new();
+    let mut slices: Vec<SliceBody> = Vec::new();
+    let repeat = preview_step > 0 && box_sections_repeat(mesh, normal);
     for (i, offset) in positions.iter().enumerate() {
         let slice_number = i + 1;
         let set_label = if set == 1 { 'A' } else { 'B' };
@@ -2174,6 +2669,44 @@ fn create_slice_set(
             });
             continue;
         }
+        // Reuse the first exact section only within this numbered box preview.
+        if repeat && !slices.is_empty() && slices[0].islands.len() == 1 {
+            let first = &slices[0].islands[0].profile;
+            if let Some(edges) = contour_outline(first).filter(|e| {
+                e.len() == 4
+                    && first.entities.len() == 4
+                    && part_width(first).min(part_height(first)) >= thickness
+            }) {
+                let mut layer = slices[0].clone();
+                layer.slice_number = slice_number;
+                layer.offset_mm = *offset;
+                layer.plane_offset_mm = safe_offset;
+                layer.body_names.clear();
+                if slices.len() < preview_step {
+                    let points = edges.iter().map(|edge| edge.a).collect::<Vec<_>>();
+                    let (_, _, names) = create_slice(
+                        source,
+                        normal,
+                        axes,
+                        safe_offset,
+                        thickness,
+                        &name,
+                        false,
+                        false,
+                        slice_number,
+                        repair_limit,
+                        sketches,
+                        generated_features,
+                        Some(&[points]),
+                    )?
+                    .ok_or_else(|| invalid("assembly_step", format!("Unable to preview {name}")))?;
+                    layer.body_names = names;
+                }
+                layer.islands[0].names.clone_from(&layer.body_names);
+                slices.push(layer);
+                continue;
+            }
+        }
         let mut result = create_slice(
             source,
             normal,
@@ -2184,7 +2717,7 @@ fn create_slice_set(
             capture,
             hollowed,
             slice_number,
-            created,
+            repair_limit,
             sketches,
             generated_features,
             None,
@@ -2201,7 +2734,7 @@ fn create_slice_set(
                     capture,
                     hollowed,
                     slice_number,
-                    created,
+                    repair_limit,
                     sketches,
                     generated_features,
                     Some(&loops),
@@ -2247,7 +2780,7 @@ fn create_slice(
     capture: bool,
     hollowed: bool,
     index: usize,
-    created: &mut Vec<String>,
+    repair_limit: f64,
     sketches: &mut Vec<String>,
     generated_features: &mut Vec<String>,
     mesh_loops: Option<&[Vec<[f64; 2]>]>,
@@ -2264,7 +2797,7 @@ fn create_slice(
                 "sketch.line",
                 json!({"points": points, "closed": true, "infer": false}),
             ) {
-                let _ = commands::run("sketch.cancel", "{}");
+                cancel_sketch();
                 return Err(error);
             }
         }
@@ -2272,11 +2805,11 @@ fn create_slice(
         let fitted = match run_json("sketch.fit_curves_to_section", json!({"body":source})) {
             Ok(v) => v,
             Err(e) if is_empty_section_error(&e) => {
-                let _ = commands::run("sketch.cancel", "{}");
+                cancel_sketch();
                 return Ok(None);
             }
             Err(e) => {
-                let _ = commands::run("sketch.cancel", "{}");
+                cancel_sketch();
                 return Err(e);
             }
         };
@@ -2287,11 +2820,11 @@ fn create_slice(
             .unwrap_or(0)
             == 0
         {
-            let _ = commands::run("sketch.cancel", "{}");
+            cancel_sketch();
             return Ok(None);
         }
-        if let Err(e) = repair_section_profile(&profile) {
-            let _ = commands::run("sketch.cancel", "{}");
+        if let Err(e) = repair_section_profile(&profile, repair_limit) {
+            cancel_sketch();
             return Err(e);
         }
     }
@@ -2299,7 +2832,7 @@ fn create_slice(
         match run_json("sketch.inspect", json!({"sketch":profile})) {
             Ok(detail) => Some(detail),
             Err(e) => {
-                let _ = commands::run("sketch.cancel", "{}");
+                cancel_sketch();
                 return Err(e);
             }
         }
@@ -2314,7 +2847,7 @@ fn create_slice(
         {
             Ok(indices) => Some(indices),
             Err(e) => {
-                let _ = commands::run("sketch.cancel", "{}");
+                cancel_sketch();
                 return Err(e);
             }
         }
@@ -2329,13 +2862,20 @@ fn create_slice(
         ) {
             Ok(parts) => parts,
             Err(e) => {
-                let _ = commands::run("sketch.cancel", "{}");
+                cancel_sketch();
                 return Err(e);
             }
         }
     } else {
         (None, Vec::new())
     };
+    if capture && (section.is_none() || island_parts.is_empty()) {
+        cancel_sketch();
+        return Err(invalid(
+            "section",
+            format!("{name} has no closed material profile"),
+        ));
+    }
     let extrusion_profiles =
         material_profiles.map_or_else(|| json!("all"), |indices| json!(indices));
     let mut extrude_params = json!({"sketch":profile,"profiles":extrusion_profiles,"distance":thickness,"direction":"symmetric","operation":"new","name":name,"body_name":name});
@@ -2345,7 +2885,7 @@ fn create_slice(
     let extruded = match run_json("solid.extrude", extrude_params) {
         Ok(v) => v,
         Err(e) => {
-            let _ = commands::run("sketch.cancel", "{}");
+            cancel_sketch();
             return Err(e);
         }
     };
@@ -2388,7 +2928,6 @@ fn create_slice(
             })
             .unwrap_or_default()
     };
-    created.extend(body_names.iter().cloned());
     sketches.push(profile);
     generated_features.push(name.to_string());
     Ok(Some((section, islands, body_names)))
@@ -2452,87 +2991,61 @@ fn plugin_error_message(error: &PluginError) -> String {
     }
 }
 
-// Section fitting can leave tiny endpoint gaps on mesh-derived contours. Join
-// only mutually-nearest open endpoints within 0.2 mm; larger gaps are kept as
-// errors so unrelated contours are never silently bridged.
-fn repair_section_profile(sketch: &str) -> Result<(), PluginError> {
+fn repair_section_profile(sketch: &str, limit: f64) -> Result<(), PluginError> {
     let loose = run_json("sketch.loose_ends", json!({"sketch":sketch}))?;
-    let open = loose
-        .get("open")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let has_untied = loose
-        .get("untied")
-        .and_then(Value::as_array)
-        .is_some_and(|ends| !ends.is_empty());
-    if has_untied {
-        // Most fitted section profiles are already tied. Avoid spending a host
-        // call on the no-op tie command for each such slice.
-        let _ = run_json("sketch.loose_ends.tie", json!({"sketch":sketch}));
-    }
-    if open.is_empty() {
+    let list = |key: &str| {
+        loose[key]
+            .as_array()
+            .ok_or_else(|| invalid("section", format!("Missing {key} endpoint data")))
+    };
+    let open = list("open")?;
+    let untied = list("untied")?;
+    if open.is_empty() && untied.is_empty() {
         return Ok(());
     }
-    let detail = run_json("sketch.inspect", json!({"sketch":sketch}))?;
-    let points = detail
-        .get("points")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut ids = Vec::new();
     let mut ends = Vec::new();
-    for endpoint in &open {
-        let Some(id) = endpoint.get("point").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Some(position) = points
-            .iter()
-            .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-            .and_then(point_xy)
-        {
-            ends.push((id.to_string(), position));
-        }
+    for end in open {
+        ids.push(
+            end["point"]
+                .as_str()
+                .ok_or_else(|| invalid("section", "Missing endpoint ID"))?,
+        );
+        ends.push(point_xy(end).ok_or_else(|| invalid("section", "Missing endpoint coordinates"))?);
     }
-    let mut partners = vec![None; ends.len()];
-    for i in 0..ends.len() {
-        let mut closest = (f64::INFINITY, None);
-        for j in 0..ends.len() {
-            if i == j {
-                continue;
-            }
-            let d = distance2(ends[i].1, ends[j].1);
-            if d < closest.0 {
-                closest = (d, Some(j));
-            }
-        }
-        if closest.0 <= 0.2 * 0.2 {
-            partners[i] = closest.1;
-        }
+    let pairs = repair_pairs(&ends, limit)?;
+    if !untied.is_empty() {
+        run_json("sketch.loose_ends.tie", json!({"sketch":sketch}))?;
     }
-    for i in 0..ends.len() {
-        let Some(j) = partners[i] else { continue };
-        if j <= i || partners[j] != Some(i) {
-            continue;
-        }
-        // Point ids are already scoped by the `sketch` argument. Passing them
-        // as `{sketch, point}` operands makes the host interpret each point as
-        // geometry to project, which it rejects when the source is this sketch.
+    for &(i, j, _) in &pairs {
         run_json(
             "sketch.constraint.coincident",
-            json!({"sketch":sketch,"a":ends[i].0,"b":ends[j].0}),
+            json!({"sketch":sketch,"a":ids[i],"b":ids[j]}),
         )?;
     }
     let remaining = run_json("sketch.loose_ends", json!({"sketch":sketch}))?;
-    let still_open = remaining
-        .get("open")
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0);
-    if still_open > 0 {
-        return Err(PluginError::Unsupported(format!(
-            "Section profile `{sketch}` still has {still_open} open endpoints after joining endpoint pairs within 0.2 mm; no extrusion was made"
-        )));
+    if ["open", "untied"]
+        .iter()
+        .any(|key| !remaining[*key].as_array().is_some_and(Vec::is_empty))
+    {
+        return Err(invalid(
+            "section",
+            format!("Section profile {sketch} still has loose ends after repair within {limit} mm"),
+        ));
     }
+    checkpoint(false)?;
+    let gaps: Vec<_> = pairs
+        .iter()
+        .map(|(_, _, gap)| format!("{gap:.6}"))
+        .collect();
+    craft::plugin::log::log(
+        craft::plugin::log::Level::Info,
+        &format!(
+            "{sketch}: tied {} touching endpoints, closed gaps in mm: [{}]",
+            untied.len(),
+            gaps.join(", ")
+        ),
+    );
     Ok(())
 }
 
@@ -2565,19 +3078,6 @@ fn point_xy(point: &Value) -> Option<[f64; 2]> {
 
 fn distance2(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
-}
-
-fn delete_bodies(names: &[String]) -> Result<(), PluginError> {
-    let mut unique = std::collections::HashSet::new();
-    let items: Vec<Value> = names
-        .iter()
-        .filter(|n| unique.insert((*n).clone()))
-        .map(|name| json!({"type":"body","name":name}))
-        .collect();
-    if items.is_empty() {
-        return Ok(());
-    }
-    run_json("selection.delete", json!({"items":items})).map(|_| ())
 }
 
 fn sketch_profile_parts(
@@ -3638,7 +4138,7 @@ fn cut_dowel_holes(
             "sketch.circle.center",
             json!({"sketch":name,"center":plan.center,"diameter":diameter}),
         ) {
-            let _ = commands::run("sketch.cancel", "{}");
+            cancel_sketch();
             return Err(error);
         }
         let mut seen = std::collections::HashSet::new();
@@ -3653,7 +4153,7 @@ fn cut_dowel_holes(
             "solid.extrude",
             json!({"sketch":name,"profiles":"all","distance":end-start,"direction":"positive","operation":"cut","targets":targets,"name":cut_name}),
         ) {
-            let _ = commands::run("sketch.cancel", "{}");
+            cancel_sketch();
             return Err(error);
         }
         // Extrude commits and closes the sketch. Cancelling here fails because
@@ -3677,7 +4177,7 @@ fn pack_parts(
             .then_with(|| part_width(b).total_cmp(&part_width(a)))
     });
     let mut sheets: Vec<PackSheet> = Vec::new();
-    for part in parts {
+    for part in &parts {
         let w = part_width(&part);
         let h = part_height(&part);
         if (w > width && h > width) || (w > height && h > height) {
@@ -3691,14 +4191,14 @@ fn pack_parts(
         }
         let mut placed = None;
         for sheet in &mut sheets {
-            if let Some(p) = try_place(sheet, &part, width, height, margin, gap) {
+            if let Some(p) = try_place(sheet, part, width, height, margin, gap) {
                 placed = Some(p);
                 break;
             }
         }
         if placed.is_none() {
             let mut sheet = PackSheet::default();
-            placed = try_place(&mut sheet, &part, width, height, margin, gap);
+            placed = try_place(&mut sheet, part, width, height, margin, gap);
             if placed.is_none() {
                 return Err(invalid(
                     "sheet_width_mm",
@@ -3709,7 +4209,140 @@ fn pack_parts(
         }
         let _ = placed;
     }
+    if parts.len() <= 256 {
+        for groups in [false, true] {
+            if let Some(candidate) = free_pack(&parts, width, height, margin, gap, groups) {
+                if better_pack(&candidate, &sheets) {
+                    sheets = candidate;
+                }
+            }
+        }
+    }
     Ok(sheets)
+}
+
+fn better_pack(a: &[PackSheet], b: &[PackSheet]) -> bool {
+    if a.len() != b.len() {
+        return a.len() < b.len();
+    }
+    for (x, y) in a.iter().zip(b) {
+        if x.placements.len() != y.placements.len() {
+            return x.placements.len() > y.placements.len();
+        }
+    }
+    let envelope = |sheets: &[PackSheet]| {
+        sheets
+            .iter()
+            .map(|s| {
+                let (w, h) = s.placements.iter().fold((0f64, 0f64), |(w, h), p| {
+                    let (x, y) = placement_size(&p.part, p.rotate);
+                    (w.max(p.x + x), h.max(p.y + y))
+                });
+                w * h
+            })
+            .sum::<f64>()
+    };
+    envelope(a) + 1e-6 < envelope(b)
+}
+
+// Free rectangles may overlap each other. Split every intersected rectangle
+// after placing a part, reserving clearance on its right and top.
+fn free_pack(
+    parts: &[DxfPart],
+    width: f64,
+    height: f64,
+    margin: f64,
+    gap: f64,
+    groups: bool,
+) -> Option<Vec<PackSheet>> {
+    let mut sheets = Vec::<PackSheet>::new();
+    let mut free = Vec::<(usize, [f64; 4])>::new();
+    let mut i = 0;
+    let mut grouped = false;
+    let mut budget = 100_000usize;
+    while i < parts.len() {
+        let part = &parts[i];
+        let (w, h) = placement_size(part, false);
+        let side = w + h + gap;
+        let group = groups
+            && side <= width
+            && side <= height
+            && i + 4 <= parts.len()
+            && parts[i..i + 4]
+                .iter()
+                .all(|p| placement_size(p, false) == (w, h))
+            && (w - h).abs() > 1e-8;
+        let mut best = None;
+        for &(sheet, [x, y, right, top]) in &free {
+            budget = budget.checked_sub(1)?;
+            for rotate in [false, true] {
+                let (u, v) = if group {
+                    (side, side)
+                } else {
+                    placement_size(part, rotate)
+                };
+                if x + u + gap <= right + 1e-9 && y + v + gap <= top + 1e-9 {
+                    let choice = (sheet, y, x, v, u, rotate);
+                    if best.is_none_or(|old| choice < old) {
+                        best = Some(choice);
+                    }
+                }
+            }
+        }
+        let (sheet, y, x, v, u, rotate) = best.unwrap_or_else(|| {
+            let index = sheets.len();
+            sheets.push(PackSheet::default());
+            free.push((index, [0., 0., width + gap, height + gap]));
+            if group {
+                (index, 0., 0., side, side, false)
+            } else if w <= width && h <= height {
+                (index, 0., 0., h, w, false)
+            } else {
+                (index, 0., 0., w, h, true)
+            }
+        });
+        if x + u > width + 1e-9 || y + v > height + 1e-9 {
+            return None;
+        }
+        let mut place = |dx, dy, rotate| {
+            sheets[sheet].placements.push(Placement {
+                part: parts[i].clone(),
+                x: margin + x + dx,
+                y: margin + y + dy,
+                rotate,
+            });
+            i += 1;
+        };
+        if group {
+            grouped = true;
+            place(0., 0., false);
+            place(w + gap, 0., true);
+            place(h + gap, w + gap, false);
+            place(0., h + gap, true);
+        } else {
+            place(0., 0., rotate);
+        }
+        let (r, t) = (x + u + gap, y + v + gap);
+        let mut next = Vec::new();
+        for (s, rect @ [a, b, c, d]) in free {
+            if s != sheet || x >= c || y >= d || r <= a || t <= b {
+                next.push((s, rect));
+                continue;
+            }
+            for sub @ [l, bottom, right, top] in
+                [[a, b, x, d], [r, b, c, d], [a, b, c, y], [a, t, c, d]]
+            {
+                if right > l + gap && top > bottom + gap {
+                    next.push((s, sub));
+                }
+            }
+        }
+        if next.len() > 512 {
+            return None;
+        }
+        free = next;
+    }
+    (!groups || grouped).then_some(sheets)
 }
 
 fn part_width(p: &DxfPart) -> f64 {
@@ -3772,7 +4405,7 @@ struct NestingShape {
     max: [f64; 2],
 }
 
-fn nesting_outline(part: &DxfPart) -> Vec<BoundarySegment> {
+fn contour_outline(part: &DxfPart) -> Option<Vec<BoundarySegment>> {
     let mut exterior = part
         .entities
         .iter()
@@ -3782,21 +4415,7 @@ fn nesting_outline(part: &DxfPart) -> Vec<BoundarySegment> {
             .clone()
             .filter(|entity| matches!(entity.kind.as_str(), "LINE" | "LWPOLYLINE")),
     )
-    .unwrap_or_default();
-    let bounds = [
-        [part.min_x, part.min_y],
-        [part.max_x, part.min_y],
-        [part.max_x, part.max_y],
-        [part.min_x, part.max_y],
-    ];
-    let rectangle = || {
-        (0..4)
-            .map(|i| BoundarySegment {
-                a: bounds[i],
-                b: bounds[(i + 1) % 4],
-            })
-            .collect()
-    };
+    .ok()?;
     if !(3..=72).contains(&edges.len())
         || exterior.any(|entity| !matches!(entity.kind.as_str(), "LINE" | "LWPOLYLINE"))
         // A part with a guide label outside its outline has expanded bounds.
@@ -3807,19 +4426,16 @@ fn nesting_outline(part: &DxfPart) -> Vec<BoundarySegment> {
             !edges.iter().flat_map(|edge| [edge.a, edge.b]).any(|point| (point[1] - y).abs() <= 1e-8)
         })
     {
-        return rectangle();
+        return None;
     }
     let first = edges.pop().unwrap();
     let start = first.a;
     let mut end = first.b;
     let mut ordered = vec![first];
     while distance2(start, end) > 1e-12 {
-        let Some(i) = edges
+        let i = edges
             .iter()
-            .position(|edge| distance2(edge.a, end) <= 1e-12 || distance2(edge.b, end) <= 1e-12)
-        else {
-            return rectangle();
-        };
+            .position(|edge| distance2(edge.a, end) <= 1e-12 || distance2(edge.b, end) <= 1e-12)?;
         let edge = edges.swap_remove(i);
         let next = if distance2(edge.a, end) <= 1e-12 {
             edge.b
@@ -3830,10 +4446,27 @@ fn nesting_outline(part: &DxfPart) -> Vec<BoundarySegment> {
         end = next;
     }
     if !edges.is_empty() {
-        return rectangle();
+        return None;
     }
     ordered.last_mut().unwrap().b = start;
-    ordered
+    Some(ordered)
+}
+
+fn nesting_outline(part: &DxfPart) -> Vec<BoundarySegment> {
+    contour_outline(part).unwrap_or_else(|| {
+        let bounds = [
+            [part.min_x, part.min_y],
+            [part.max_x, part.min_y],
+            [part.max_x, part.max_y],
+            [part.min_x, part.max_y],
+        ];
+        (0..4)
+            .map(|i| BoundarySegment {
+                a: bounds[i],
+                b: bounds[(i + 1) % 4],
+            })
+            .collect()
+    })
 }
 
 fn placed_shape(p: &Placement, outline: &[BoundarySegment]) -> NestingShape {
@@ -3876,7 +4509,7 @@ fn point_segment_distance2(p: [f64; 2], edge: &BoundarySegment) -> f64 {
 }
 
 fn shapes_clear(a: &NestingShape, b: &NestingShape, gap: f64, budget: &mut usize) -> Option<bool> {
-    let gap = gap + 1e-5;
+    let gap = (gap - 1e-9).max(0.0);
     if (0..2).any(|axis| a.min[axis] >= b.max[axis] + gap || b.min[axis] >= a.max[axis] + gap) {
         return Some(true);
     }
@@ -3971,37 +4604,53 @@ fn contour_placement(
     None
 }
 
-fn compact_sheets(sheets: &mut Vec<PackSheet>, width: f64, height: f64, margin: f64, gap: f64) {
-    // Limit geometric work independently of the host-call budget. Keep the
-    // last fully packed layout if a trailing sheet cannot be emptied.
+fn compact_sheets(
+    sheets: &mut Vec<PackSheet>,
+    width: f64,
+    height: f64,
+    margin: f64,
+    gap: f64,
+) -> Option<&'static str> {
     let mut budget = 300_000usize;
-    while let Some((last, earlier)) = sheets
-        .split_last()
-        .filter(|(_, earlier)| !earlier.is_empty())
-    {
-        let mut trial = earlier.to_vec();
-        for placement in &last.placements {
-            let found = trial.iter_mut().any(|sheet| {
-                let Some(candidate) = contour_placement(
-                    &placement.part,
-                    sheet,
-                    width,
-                    height,
-                    margin,
-                    gap,
-                    &mut budget,
-                ) else {
-                    return false;
-                };
-                sheet.placements.push(candidate);
-                true
+    // Swapping the two trailing sheets can expose the complementary outline.
+    // Commit a trial only after moving every part from the source sheet.
+    while sheets.len() > 1 {
+        let last = sheets.len() - 1;
+        let mut moved = false;
+        for index in [last, last - 1] {
+            let mut trial = sheets.clone();
+            let source = trial.remove(index);
+            let complete = source.placements.iter().all(|placement| {
+                trial.iter_mut().any(|sheet| {
+                    let Some(candidate) = contour_placement(
+                        &placement.part,
+                        sheet,
+                        width,
+                        height,
+                        margin,
+                        gap,
+                        &mut budget,
+                    ) else {
+                        return false;
+                    };
+                    sheet.placements.push(candidate);
+                    true
+                })
             });
-            if !found {
-                return;
+            if complete {
+                *sheets = trial;
+                moved = true;
+                break;
+            }
+            if budget == 0 {
+                return Some("search_budget_exhausted");
             }
         }
-        *sheets = trial;
+        if !moved {
+            return Some("no_clear_placement");
+        }
     }
+    None
 }
 
 fn parts_count(sheets: &[PackSheet]) -> usize {
@@ -4173,7 +4822,7 @@ fn single_sheet_dxf(
 }
 
 fn create_nested_sheet_layout(
-    sheets: &[PackSheet],
+    layout: &sheet_export::Layout<'_>,
     sheet_usage: &[Option<f64>],
     stock_area: f64,
     sheet_width: f64,
@@ -4212,6 +4861,7 @@ fn create_nested_sheet_layout(
     // beside the model, with the sheets laid out side by side.
     let gap = 20.0;
     let mut features = Vec::new();
+    let sheets = layout.packed;
     let mut layouts = Vec::with_capacity(sheets.len());
     for (index, sheet) in sheets.iter().enumerate() {
         let number = index + 1;
@@ -4235,7 +4885,7 @@ fn create_nested_sheet_layout(
                 }),
             )?;
             let actual_name = sketch["name"].as_str().unwrap_or(&name);
-            let dxf = single_sheet_dxf(sheet, number, sheets.len(), percent, content);
+            let dxf = layout.sheet_dxf(index, percent, content);
             run_json(
                 "sketch.insert_dxf",
                 json!({"text":dxf,"fixed":false,"group":false}),
@@ -4250,7 +4900,11 @@ fn create_nested_sheet_layout(
             features.push(id);
             names.push(actual_name.to_string());
         }
-        layouts.push(json!({"sheet":number,"cut_sketch":names[0],"guide_sketch":names[1]}));
+        layouts.push(json!({
+            "sheet":number, "cut_sketch":names[0], "guide_sketch":names[1],
+            "part_labels":sheet.placements.iter().map(|p| &p.part.label).collect::<Vec<_>>(),
+            "utilization_percent":percent
+        }));
     }
     run_json(
         "component.move_features",
@@ -4283,9 +4937,9 @@ fn multi_layout_dxf(
         out.push_str(&format!("0\nLINE\n8\nGUIDE\n10\n{offset}\n20\n0\n11\n{}\n21\n0\n0\nLINE\n8\nGUIDE\n10\n{}\n20\n0\n11\n{}\n21\n{paper_h}\n0\nLINE\n8\nGUIDE\n10\n{}\n20\n{paper_h}\n11\n{offset}\n21\n{paper_h}\n0\nLINE\n8\nGUIDE\n10\n{offset}\n20\n{paper_h}\n11\n{offset}\n21\n0\n",offset+paper_w,offset+paper_w,offset+paper_w,offset+paper_w));
         let mut dummy_handle = 0u32;
         for placement in &sheet.placements {
+            let mut shifted = placement.clone();
+            shifted.x += offset;
             for entity in &placement.part.entities {
-                let mut shifted = placement.clone();
-                shifted.x += offset;
                 append_entity(&mut out, entity, &shifted, None, &mut dummy_handle);
             }
         }
@@ -4403,6 +5057,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 fn run_json(command: &str, args: Value) -> Result<Value, PluginError> {
+    checkpoint(false)?;
     let reply = commands::run(command, &args.to_string())?;
     serde_json::from_str(&reply).map_err(|e| {
         invalid(
@@ -4426,6 +5081,13 @@ fn bbox(body: &Value) -> Result<([f64; 3], [f64; 3]), PluginError> {
             .get("max")
             .ok_or_else(|| invalid("body", "bounding box has no maximum"))?,
     )?;
+    if (0..3).any(|axis| !precise_mm(min[axis]) || !precise_mm(max[axis]) || min[axis] > max[axis])
+    {
+        return Err(invalid(
+            "body",
+            "Invalid bounds or insufficient mm precision. Check scale and move the model closer to the origin.",
+        ));
+    }
     Ok((min, max))
 }
 
@@ -4584,7 +5246,7 @@ fn integer(params: &Value, field: &str, default: usize) -> Result<usize, PluginE
         None | Some(Value::Null) => Ok(default),
         Some(value) => value
             .as_u64()
-            .map(|n| n as usize)
+            .and_then(|n| usize::try_from(n).ok())
             .ok_or_else(|| invalid(field, "must be a positive integer")),
     }
 }
@@ -4617,6 +5279,163 @@ fn invalid(field: &str, reason: impl ToString) -> PluginError {
 }
 
 export!(Plugin);
+
+#[cfg(test)]
+mod phase_two_tests {
+    use super::*;
+
+    #[test]
+    fn revision_tracks_source_settings_and_not_the_checkbox() {
+        let design = json!({"units":"mm","revision":7});
+        let body = json!({"name":"A","bbox":{"min":[0,0,0],"max":[10,20,30]}});
+        let settings = json!({"size_x_mm":10,"rotation_x_deg":0});
+        let id = job_revision(&design, &body, &settings).unwrap();
+        let mut edited = settings.clone();
+        edited["accept_interlock_errors"] = json!(true);
+        edited["review_revision"] = json!(id);
+        assert_eq!(job_revision(&design, &body, &edited).unwrap(), id);
+        assert!(check_review(&edited, &id).is_ok());
+        for (field, value) in [
+            ("size_x_mm", json!(20)),
+            ("rotation_x_deg", json!(1)),
+            ("set2_enabled", json!(true)),
+            ("regeneration", json!("auto")),
+        ] {
+            let mut changed = edited.clone();
+            changed[field] = value;
+            let next = job_revision(&design, &body, &changed).unwrap();
+            assert!(check_review(&changed, &next).is_err());
+        }
+        let next = job_revision(&json!({"units":"mm","revision":8}), &body, &edited).unwrap();
+        assert_ne!(id, next);
+        assert_ne!(
+            id,
+            job_revision(&design, &json!({"name":"B"}), &edited).unwrap()
+        );
+        assert!(job_revision(&json!({"units":"unknown","revision":7}), &body, &settings).is_err());
+    }
+
+    #[test]
+    fn malformed_parameters_never_fall_back_to_defaults() {
+        for field in ["spacing_mm", "rotation_x_deg", "set2_rotation_y_deg"] {
+            assert!(validate_inputs(&json!({(field):"NaN"})).is_err());
+            assert!(validate_inputs(&json!({(field):null})).is_err());
+        }
+        assert!(validate_inputs(&json!({"rotation_x_deg":-45,"fit_tolerance_mm":-0.1})).is_ok());
+    }
+
+    #[test]
+    fn preview_and_budget_fail_closed() {
+        assert!(preview_mode(&json!({})).is_err());
+        assert!(preview_mode(&json!({"preview":"false"})).is_err());
+        assert!(preview_mode(&json!({"preview":true})).unwrap());
+        assert!(!preview_mode(&json!({"preview":false})).unwrap());
+        assert!(matches!(check_budget(1, true), Err(PluginError::Cancelled)));
+        assert!(check_budget(HOST_LIMIT - CLEANUP_RESERVE, false).is_err());
+        assert!(check_budget(HOST_LIMIT - CLEANUP_RESERVE - 1, false).is_ok());
+    }
+
+    #[test]
+    fn fit_sign_and_subdivision_guard() {
+        assert!(linear_match(compensated_width(3.0, 0.1, 0.05), 3.05));
+        assert!(linear_match(compensated_width(3.0, -0.1, 0.05), 2.85));
+        let result = slice_positions(
+            &json!({"spacing_mm": 0.1}),
+            [0.0; 3],
+            [1e10; 3],
+            [0.0, 0.0, 1.0],
+            "distribution",
+            "spacing_mm",
+            "slice_count",
+            0.1,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn geometry_thresholds_and_local_frames() {
+        assert!(linear_match(0.0, 0.001));
+        assert!(!linear_match(0.0, 0.001001));
+        assert!(linear_match(1e9, 1e9 + 0.0009));
+        assert!(!linear_match(1e15, 1e15));
+        assert!(!linear_match(f64::INFINITY, f64::INFINITY));
+        assert!(parallel_normals(0.01_f64.to_radians().sin()));
+        assert!(!parallel_normals(0.0101_f64.to_radians().sin()));
+        for gap in [0.0099, 0.01, 0.0101] {
+            let ends = vec![[0., 0.], [gap, 0.]];
+            assert_eq!(repair_pairs(&ends, DEFAULT_REPAIR_MM).is_ok(), gap <= 0.01);
+        }
+        assert!(repair_pairs(&[[0., 0.], [0.005, 0.], [0.006, 0.], [0.007, 0.]], 0.01).is_err());
+        assert!(repair_pairs(&[[0., 0.], [0.1, 0.]], 0.2).is_ok());
+        assert!(repair_pairs(&[[0., 0.], [0.1, 0.]], 0.0).is_err());
+    }
+}
+
+#[cfg(test)]
+mod stacked_tests {
+    use super::*;
+
+    #[test]
+    fn body_selection_requires_one_match() {
+        let bodies = [json!({"name":"Control"}), json!({"name":"Target"})];
+        assert_eq!(select_body(&bodies, Some("Target")).unwrap(), &bodies[1]);
+        assert!(select_body(&bodies, None).is_err());
+        assert!(select_body(&bodies, Some("missing")).is_err());
+        assert!(select_body(&[bodies[1].clone(), bodies[1].clone()], Some("Target")).is_err());
+    }
+
+    #[test]
+    fn omissions_use_feasible_positions_and_keep_original_numbers() {
+        let mut settings = json!({
+            "distribution":"count","slice_count":12,"omit_slices_a":"2,5-6,5",
+            "set2_distribution":"spacing","set2_spacing_mm":6,"omit_slices_b":"1"
+        });
+        let plan = |params: &Value, second| {
+            slice_plan(params, [0.; 3], [60., 70., 24.], [0., 0., 1.], 3., second)
+        };
+        let first = plan(&settings, false).unwrap();
+        assert_eq!(first.capacity, 8);
+        assert_eq!(first.positions.len(), 8);
+        assert_eq!(first.spacing, Some(3.0));
+        assert_eq!(first.omitted, [2, 5, 6].into_iter().collect());
+        let other = plan(&settings, true).unwrap();
+        assert_eq!(other.positions.len(), 4);
+        assert_eq!(other.omitted, [1].into_iter().collect());
+        for invalid in ["0", "9", "4-2", "2,,5"] {
+            settings["omit_slices_a"] = json!(invalid);
+            assert!(plan(&settings, false).is_err());
+        }
+    }
+
+    #[test]
+    fn island_order_keeps_body_and_profile_together() {
+        let island = |name: &str, x: f64| SliceIsland {
+            names: vec![name.into()],
+            profile: DxfPart {
+                slice: 4,
+                label: String::new(),
+                entities: Vec::new(),
+                min_x: x,
+                max_x: x + 1.,
+                min_y: 0.,
+                max_y: 1.,
+            },
+        };
+        let mut slice = SliceBody {
+            slice_number: 4,
+            offset_mm: 0.,
+            plane_offset_mm: 0.,
+            profile: None,
+            islands: vec![island("right", 5.), island("left", -5.)],
+            body_names: vec!["right".into(), "left".into()],
+        };
+        order_stack_islands(&mut slice.islands);
+        assert_eq!(slice.islands[0].names[0], "left");
+        assert_eq!(slice.islands[0].profile.min_x, -5.);
+        assert_eq!(slice_part_label('A', &slice, 0), "A-4.1");
+        assert_eq!(slice_part_label('A', &slice, 1), "A-4.2");
+    }
+}
 
 #[cfg(test)]
 mod nesting_tests {
@@ -4705,6 +5524,11 @@ mod nesting_tests {
         );
         let sheets = [sheet];
         let html = assembly::guide(&parts, &sheets, families, true, 3., None, "", false);
+        let steps = assembly::step_map(&parts, &sheets, families);
+        assert_eq!(steps[1]["slots"][0]["mate"], "A-1");
+        assert_eq!(steps[0]["slots"][0]["mate"], "B-1");
+        assert_eq!(steps[1]["status"], "clear");
+        assert_eq!(html.matches("Approach XYZ").count(), steps.len());
         assert_eq!(html.matches("<article ").count(), 2);
         assert_eq!(html.matches("<svg ").count(), 2);
         for text in [
@@ -4720,6 +5544,10 @@ mod nesting_tests {
         let mut parts = assembly::plan([&a, &b], &reverse, true);
         let check = assembly::validate(&mut parts, families, true, 3., 0.);
         assert_eq!(check["issues"][0]["obstacles"], json!(["A-1"]));
+        let blocked = assembly::step_map(&parts, &[], families);
+        assert_eq!(blocked[1]["status"], "review");
+        assert_eq!(blocked[1]["warning"], check["issues"][0]["reason"]);
+        assert!(blocked[1]["sheet"].is_null());
         let review = assembly::guide(&parts, &sheets, families, true, 3., None, "<issue>", true);
         assert!(review.contains("Possible collision with A-1"));
         assert!(review.contains("Review only") && review.contains("&lt;issue&gt;"));
@@ -4775,6 +5603,159 @@ mod nesting_tests {
     }
 
     #[test]
+    fn free_rectangles_preserve_mixed_stock_clearance() {
+        let parts: Vec<_> = (1..=31)
+            .map(|i| {
+                let mut p = triangle(i, [[0., 0.], [10., 0.], [0., 10.]]);
+                p.max_x = (31 + i * 47 % 118) as f64;
+                p.max_y = (49 + i * 37 % 102) as f64;
+                p
+            })
+            .collect();
+        let sheets = free_pack(&parts, 390., 390., 5., 1.5, false).unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        for sheet in &sheets {
+            for (i, p) in sheet.placements.iter().enumerate() {
+                assert!(ids.insert(p.part.slice));
+                let (w, h) = placement_size(&p.part, p.rotate);
+                assert!(p.x >= 5. && p.y >= 5. && p.x + w <= 395. && p.y + h <= 395.);
+                for q in &sheet.placements[..i] {
+                    let (u, v) = placement_size(&q.part, q.rotate);
+                    assert!(
+                        p.x + w + 1.5 <= q.x
+                            || q.x + u + 1.5 <= p.x
+                            || p.y + h + 1.5 <= q.y
+                            || q.y + v + 1.5 <= p.y
+                    );
+                }
+            }
+        }
+        assert_eq!(ids.len(), parts.len());
+    }
+
+    #[test]
+    fn box_stock_reclaims_the_mixed_row_gaps() {
+        let parts = (1..=20)
+            .map(|i| {
+                let mut part = triangle(i, [[0., 0.], [100., 0.], [0., 80.]]);
+                part.max_y = 80.;
+                part
+            })
+            .collect();
+        let sheets = pack_parts(parts, 390., 390., 5., 1.).unwrap();
+        assert_eq!(sheets.len(), 2);
+        assert_eq!(sheets[0].placements.len(), 16);
+        assert_eq!(parts_count(&sheets), 20);
+        for sheet in sheets {
+            for (i, p) in sheet.placements.iter().enumerate() {
+                let (w, h) = placement_size(&p.part, p.rotate);
+                assert!(p.x >= 5. && p.y >= 5. && p.x + w <= 395. && p.y + h <= 395.);
+                for q in &sheet.placements[..i] {
+                    let (u, v) = placement_size(&q.part, q.rotate);
+                    assert!(
+                        p.x + w + 1. <= q.x
+                            || q.x + u + 1. <= p.x
+                            || p.y + h + 1. <= q.y
+                            || q.y + v + 1. <= p.y
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sheet_clearance_accepts_exact_gap_and_rejects_overlap() {
+        let part = triangle(1, [[0., 0.], [100., 0.], [0., 100.]]);
+        let outline = nesting_outline(&part);
+        let shape = |x| {
+            placed_shape(
+                &Placement {
+                    part: part.clone(),
+                    x,
+                    y: 5.,
+                    rotate: false,
+                },
+                &outline,
+            )
+        };
+        let first = shape(5.);
+        assert_eq!(shapes_clear(&first, &shape(106.), 1., &mut 100), Some(true));
+        assert_eq!(
+            shapes_clear(&first, &shape(105.99), 1., &mut 100),
+            Some(false)
+        );
+        assert_eq!(
+            shapes_clear(&first, &shape(104.), 0., &mut 100),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn stepped_contours_save_stock_and_preserve_ids() {
+        let shapes = [
+            [
+                [0., 0.],
+                [360., 0.],
+                [360., 140.],
+                [179., 140.],
+                [179., 220.],
+                [0., 220.],
+            ],
+            [
+                [0., 80.],
+                [181., 80.],
+                [181., 0.],
+                [360., 0.],
+                [360., 220.],
+                [0., 220.],
+            ],
+        ];
+        let parts = (0..4)
+            .map(|i| {
+                let mut part = triangle(i + 1, [[0., 0.]; 3]);
+                part.max_x = 360.;
+                part.max_y = 220.;
+                let pairs = &mut part.entities[0].pairs;
+                pairs.truncate(1);
+                for [x, y] in shapes[i % 2] {
+                    pairs.extend([(10, x.to_string()), (20, y.to_string())]);
+                }
+                part
+            })
+            .collect();
+        let mut sheets = pack_parts(parts, 390., 390., 5., 1.).unwrap();
+        assert_eq!(sheets.len(), 4);
+        assert_eq!(
+            compact_sheets(&mut sheets, 390., 390., 5., 1.),
+            Some("no_clear_placement")
+        );
+        assert_eq!(sheets.len(), 2);
+        let mut labels: Vec<_> = sheets
+            .iter()
+            .flat_map(|s| &s.placements)
+            .map(|p| p.part.label.as_str())
+            .collect();
+        labels.sort_unstable();
+        assert_eq!(labels, ["A-1", "A-2", "A-3", "A-4"]);
+        for sheet in &sheets {
+            let placed: Vec<_> = sheet
+                .placements
+                .iter()
+                .map(|p| placed_shape(p, &nesting_outline(&p.part)))
+                .collect();
+            assert_eq!(
+                shapes_clear(&placed[0], &placed[1], 1., &mut 1000),
+                Some(true)
+            );
+            assert!(
+                placed
+                    .iter()
+                    .all(|p| p.min.iter().all(|v| *v >= 5.) && p.max.iter().all(|v| *v <= 395.))
+            );
+        }
+    }
+
+    #[test]
     fn complementary_contours_share_a_sheet_only_with_clearance() {
         let parts = vec![
             triangle(1, [[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]]),
@@ -4783,7 +5764,8 @@ mod nesting_tests {
         for (size, expected_sheets) in [(110.0, 1), (100.0, 2)] {
             let mut sheets = pack_parts(parts.clone(), size, size, 5.0, 1.0).unwrap();
             assert_eq!(sheets.len(), 2);
-            compact_sheets(&mut sheets, size, size, 5.0, 1.0);
+            let fallback = compact_sheets(&mut sheets, size, size, 5.0, 1.0);
+            assert_eq!(fallback.is_some(), expected_sheets == 2);
             assert_eq!(sheets.len(), expected_sheets);
             assert_eq!(parts_count(&sheets), 2);
         }

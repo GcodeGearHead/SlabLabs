@@ -1,0 +1,16 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count", "slice_count": 6,
+    "omit_slices_a": "2,5", "set2_enabled": false, "omit_slices_b": "99",
+    "connect_slices": true, "rod_diameter_mm": 3,
+    "kerf_mm": 0.25, "fit_tolerance_mm": 0.5,
+    "export_combined": true, "export_individual": false, "export_zip": false
+  },
+  "expect": {"reply": {"result": {
+    "slice_sets": [4,0], "planned_slices": [6,0], "max_slices": [20,0],
+    "stack_labels": ["A-1","A-3","A-4","A-6"],
+    "dowel_cut_diameter_mm": 3.25, "dowel_holes": 2, "sections_written": 4
+  }}}
+}

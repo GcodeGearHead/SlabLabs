@@ -27,14 +27,14 @@ impl JointGeometry {
     ) -> Result<Option<Self>, PluginError> {
         let intersection = cross(a.normal, b.normal);
         let sin = dot(intersection, intersection).sqrt();
-        if sin < EPSILON {
+        if parallel_normals(sin) {
             return Ok(None);
         }
         let line = intersection.map(|value| value / sin);
         let cos = dot(a.normal, b.normal).abs();
         // Clear the other plate at both faces of this plate. The span includes
         // the lateral shift across this plate's thickness at an oblique angle.
-        let width = thickness * (1.0 + cos) / sin + fit - kerf;
+        let width = compensated_width(thickness * (1.0 + cos) / sin, fit, kerf);
         if !width.is_finite() || width <= EPSILON {
             return Err(invalid(
                 "fit_tolerance_mm",
@@ -252,11 +252,12 @@ fn slot(
 }
 
 fn clears_retained_stock(cut: &Slot, other: &Slot) -> bool {
-    let center = (other.cut[1][0] + other.cut[1][1]) / 2.0;
     cut.island != other.island
-        || center <= cut.cut[1][0] + EPSILON
-        || center >= cut.cut[1][1] - EPSILON
-        || cut.cut[0][1].min(other.retained[1]) - cut.cut[0][0].max(other.retained[0]) <= EPSILON
+        || other.cut[1][1] < cut.cut[1][0] - EPSILON
+        || other.cut[1][0] > cut.cut[1][1] + EPSILON
+        || [other.cut[0], other.retained]
+            .iter()
+            .all(|span| cut.cut[0][1] < span[0] - EPSILON || cut.cut[0][0] > span[1] + EPSILON)
 }
 
 fn has_slot_walls(island: &Island, slot: &Slot, mid: f64) -> bool {
@@ -524,6 +525,7 @@ fn plan_slots(
 pub(super) struct Report {
     pub connections: Vec<assembly::Connection>,
     pub joints: usize,
+    pub joint_ids: Vec<String>,
     pub unjoined: Vec<(String, Vec<String>)>,
     pub disconnected: Vec<(String, String)>,
     pub weak_parts: Vec<Value>,
@@ -690,6 +692,9 @@ pub(super) fn dialog_checks(
     ];
     // Field hooks have a much smaller fuel limit than a preview or Run.
     let [a, b] = [0, 1].map(|set| offsets[set].len() - omitted[set].len());
+    if a == 0 || b == 0 {
+        return Some("Error: retain at least one slice in each set.".into());
+    }
     if a * b > 180 {
         return None;
     }
@@ -727,8 +732,8 @@ pub(super) fn dialog_checks(
             .collect::<Option<Vec<_>>>()
     });
     let [a, b] = [a?, b?];
-    if a.is_empty() && b.is_empty() {
-        return Some("Error: both slice directions are empty after omissions.".into());
+    if a.is_empty() || b.is_empty() {
+        return Some("Error: both sets need a usable section.".into());
     }
     let sets = [a.as_slice(), b.as_slice()];
     let profiles = [
@@ -849,7 +854,6 @@ pub(super) fn cut_slots(
     geometry: &JointGeometry,
     thickness: f64,
     capture_layout: bool,
-    created: &mut Vec<String>,
     sketches: &mut Vec<String>,
     features: &mut Vec<String>,
 ) -> Result<Report, PluginError> {
@@ -871,6 +875,10 @@ pub(super) fn cut_slots(
     ];
     let (slots, mut report, mut joints) =
         plan_slots([sets[0], sets[1]], &profiles, families, geometry, true);
+    let ids: Vec<_> = joints
+        .iter()
+        .map(|&(slices, pair, _)| joint_parts([sets[0], sets[1]], slices, pair).join("/"))
+        .collect();
     let mut measured_webs = weak_webs(&slots, &profiles, thickness, geometry.kerf);
 
     let mut directions = vec![[0.0; 3]; joints.len()];
@@ -886,18 +894,18 @@ pub(super) fn cut_slots(
             .line
             .map(|x| if slot.cut_from_low { -x } else { x });
     }
-    let mut unsafe_bodies = std::collections::HashSet::new();
     for (set, (slices, slots)) in sets.iter_mut().zip(slots).enumerate() {
         let family = families[set];
         let label = if set == 0 { 'A' } else { 'B' };
-        for (slice, mut slots) in slices.iter_mut().zip(slots) {
+        for (slice, slots) in slices.iter_mut().zip(slots) {
             let touched = !slots.is_empty();
             let origin = family.normal.map(|axis| axis * slice.plane_offset_mm);
-            for index in 0..slots.len() {
-                let (processed, remaining) = slots.split_at_mut(index + 1);
-                let slot = &processed[index];
+            for (index, slot) in slots.iter().enumerate() {
+                let id = &ids[slot.joint];
                 if slot.targets.is_empty() {
-                    continue;
+                    return Err(PluginError::Unsupported(format!(
+                        "Joint {id} has no cut target in set {label}."
+                    )));
                 }
                 let name = format!(
                     "Interlock {label}-{} Slot {}",
@@ -918,7 +926,7 @@ pub(super) fn cut_slots(
                     json!({"sketch":profile,"profiles":"all","distance":thickness + 2.0,"direction":"symmetric","operation":"cut","targets":slot.targets,"name":name}),
                 ));
                 let cut = cut.inspect_err(|_| {
-                    let _ = commands::run("sketch.cancel", "{}");
+                    cancel_sketch();
                 })?;
                 let names = |field| {
                     cut.get(field)
@@ -932,37 +940,16 @@ pub(super) fn cut_slots(
                 let added = names("created_bodies");
                 let removed = names("removed_bodies");
                 let changed = names("changed_bodies");
-                joints[slot.joint].2[set] =
-                    added.is_empty() && removed.is_empty() && !changed.is_empty();
                 if !added.is_empty() || !removed.is_empty() {
-                    for next in remaining {
-                        if next.targets.iter().any(|body| slot.targets.contains(body)) {
-                            next.targets.retain(|body| !removed.contains(body));
-                            next.targets.extend(added.iter().cloned());
-                        }
-                    }
-                    slice.body_names.retain(|body| !removed.contains(body));
-                    slice.body_names.extend(added.iter().cloned());
-                    unsafe_bodies.extend(added.iter().cloned());
-                    unsafe_bodies.extend(slot.targets.iter().cloned());
-                    created.extend(added);
-                }
-                if slice.body_names.is_empty() {
                     return Err(PluginError::Unsupported(format!(
-                        "Interlocking slots consumed {label}-{}; increase the slice spacing or angle.",
-                        slice.slice_number
+                        "Joint {id} split or removed stock in set {label}. Increase the slice spacing or angle."
                     )));
                 }
+                joints[slot.joint].2[set] = slot.targets.iter().all(|body| changed.contains(body));
                 sketches.push(profile);
                 features.push(name);
             }
-            if touched
-                && (capture_layout
-                    || slice
-                        .body_names
-                        .iter()
-                        .any(|body| unsafe_bodies.contains(body)))
-            {
+            if touched && capture_layout {
                 capture_cut_profiles(slice, family, origin, label)?;
             }
         }
@@ -971,8 +958,9 @@ pub(super) fn cut_slots(
     let mut confirmed_pairs = std::collections::HashSet::new();
     for (number, (slices, islands, cut)) in joints.into_iter().enumerate() {
         let [a, b] = [0, 1].map(|set| &profiles[set][slices[set]][islands[set]].targets);
-        if cut == [true, true] && a.iter().chain(b).all(|body| !unsafe_bodies.contains(body)) {
+        if cut == [true, true] {
             report.joints += 1;
+            report.joint_ids.push(ids[number].clone());
             for a in a {
                 for b in b {
                     confirmed_pairs.insert((a.as_str(), b.as_str()));
@@ -1005,6 +993,10 @@ pub(super) fn cut_slots(
     Ok(report)
 }
 
+fn joint_parts(sets: [&[SliceBody]; 2], slices: [usize; 2], pair: [usize; 2]) -> [String; 2] {
+    [0, 1].map(|set| slice_part_label(['A', 'B'][set], &sets[set][slices[set]], pair[set]))
+}
+
 fn crossing_issue(
     sets: [&[SliceBody]; 2],
     profiles: &[Vec<Vec<Island>>; 2],
@@ -1012,9 +1004,11 @@ fn crossing_issue(
     pair: [usize; 2],
     reason: &str,
 ) -> Value {
+    let parts = joint_parts(sets, slices, pair);
     json!({
+        "joint_id": parts.join("/"),
         "bodies": [ &profiles[0][slices[0]][pair[0]].targets, &profiles[1][slices[1]][pair[1]].targets ],
-        "parts": [slice_part_label('A', &sets[0][slices[0]], pair[0]), slice_part_label('B', &sets[1][slices[1]], pair[1])],
+        "parts": parts,
         "reason": reason,
     })
 }
@@ -1256,7 +1250,7 @@ fn verify_crossings(
     Ok(())
 }
 
-fn capture_cut_profiles(
+pub(super) fn capture_cut_profiles(
     slice: &mut SliceBody,
     family: Family,
     origin: [f64; 3],
@@ -1355,7 +1349,7 @@ fn read_cut_section(
         let (_, parts) = sketch_profile_parts(&detail, slice_number, Some(&indices))?;
         Ok(parts)
     })();
-    let _ = commands::run("sketch.cancel", "{}");
+    cancel_sketch();
     section
 }
 
@@ -1395,6 +1389,57 @@ mod tests {
     }
 
     #[test]
+    fn interlock_pairs_opposing_entries_or_rejects_both_slots() {
+        let families = [[0., 0., 1.], [0., 1., 0.]].map(|normal| Family {
+            normal,
+            axes: plane_axes(normal, 0.),
+        });
+        let slices = [2, 4].map(|slice_number| SliceBody {
+            slice_number,
+            offset_mm: 0.,
+            plane_offset_mm: 0.,
+            profile: None,
+            islands: Vec::new(),
+            body_names: vec![slice_number.to_string()],
+        });
+        let sets = slices.each_ref().map(std::slice::from_ref);
+        let corners = [[-5., -3.], [5., -3.], [5., 3.], [-5., 3.]];
+        let profiles = slices.each_ref().map(|slice| {
+            vec![vec![Island {
+                edges: (0..4)
+                    .map(|i| BoundarySegment {
+                        a: corners[i],
+                        b: corners[(i + 1) % 4],
+                    })
+                    .collect(),
+                targets: slice.body_names.clone(),
+            }]]
+        });
+        let plan = |fit| {
+            let geometry = JointGeometry::new(families[0], families[1], 3., 0.25, fit)
+                .unwrap()
+                .unwrap();
+            plan_slots(sets, &profiles, families, &geometry, true)
+        };
+        let (slots, report, joints) = plan(0.5);
+        assert!(report.rejected.is_empty());
+        assert_eq!(joints.len(), 1);
+        let (a, b) = (&slots[0][0][0], &slots[1][0][0]);
+        assert!(a.cut_from_low && !b.cut_from_low);
+        assert_eq!(a.cut[0][1], b.cut[0][0]);
+        assert_eq!(a.cut[1], [-1.625, 1.625]);
+        assert_eq!(a.cut[1], b.cut[1]);
+
+        let (slots, report, joints) = plan(3.25);
+        assert!(joints.is_empty() && slots.iter().flatten().all(Vec::is_empty));
+        assert_eq!(report.rejected[0]["joint_id"], "A-2/B-4");
+        assert_eq!(
+            report.rejected[0]["reason"],
+            "insufficient stock at slot walls"
+        );
+    }
+
+    #[test]
     fn interlock_rejects_slots_that_separate_remaining_stock() {
         let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
         let island = Island {
@@ -1416,6 +1461,12 @@ mod tests {
             targets: Vec::new(),
         };
         assert!(stock_stays_connected(&island, &[&notch]));
+        let neighbor = Slot {
+            cut: [[-1., 5.], [3.5, 5.5]],
+            targets: Vec::new(),
+            ..notch
+        };
+        assert!(!clears_retained_stock(&notch, &neighbor));
         notch.cut[0][1] = 11.0;
         assert!(!stock_stays_connected(&island, &[&notch]));
     }

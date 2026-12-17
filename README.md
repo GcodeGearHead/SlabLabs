@@ -12,17 +12,19 @@ SlabLabs brings stacked and interlocked slicing from Autodesk 123D Make to Solid
 
 ## Project status
 
-Version 0.6.35 checks straight insertion paths in guide order. Enable **Assembly → Check insertion paths** to check without exporting a guide. Printable guides include the check automatically. The package requests up to 5,000 host calls per invocation.
+**0.6.40 interim release candidate.** Numbered previews reuse identical sections on supported box stacks. The new free-rectangle layout fits 16 of the reference box parts on the first sheet, up from 15. See the [release notes and measurements](RELEASE_NOTES.md).
+
+Enable **Assembly → Check insertion paths** to check straight paths without exporting a guide. Printable guides include the check automatically. The package requests up to 5,000 host calls per invocation. [Desktop assembly checks](tests/follow-assembly-steps.md) passed on 0.6.39. Physical dry fits remain open.
 
 [Functionality guide](Functionality.md) · [Roadmap](ROADMAP.md) · [Regression cases](tests/README.md) · [Support](SUPPORT.md)
 
 ## Download and install
 
-SolidCraft 0.55.0 or later is required. The package passed 45 host cases on SolidCraft CLI 0.64.0 and 11 Rust tests.
+SolidCraft 0.55.0 or later is required. The test build passed all 61 host cases on SolidCraft CLI 0.67.0 and all 24 Rust tests.
 
 Upgrading from the previous plugin? SolidCraft treats `slablabs` as a new plugin ID. Install this ZIP and select the exports folder again.
 
-1. Download the [SlabLabs 0.6.35 package](dist/slablabs.zip).
+1. Download the [SlabLabs 0.6.40 package](dist/slablabs.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and review the requested permissions. The file-command grant creates editable sheet sketches. The `exports` folder grant enables file exports.
 3. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
 

@@ -1,6 +1,6 @@
 # Functionality
 
-This guide covers SlabLabs 0.6.35. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+This guide covers SlabLabs 0.6.40. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
 
 ## Model setup and scaling
 
@@ -10,19 +10,64 @@ To hollow a solid, enable **Hollow model before slicing**, pick the faces to rem
 
 ## Slice directions and section recovery
 
+**0.6.40 interim build.** Confirm the document is in millimetres. SlabLabs rejects
+unknown units, malformed numeric settings and bounds too far from the origin to resolve
+0.001 mm. The advanced **Maximum profile repair gap** defaults to 0.01 mm, with a range of
+0–0.2 mm. Zero allows only coincident endpoints. A pair must have no competing partner
+within that distance. The log identifies the sketch, touching ends and closed gaps in mm.
+Mesh reconstruction uses a separate, tighter matching threshold for triangle intersections.
+
+The dialog clears interlock approval when the source or relevant settings change.
+For automated calls, pass the previous result's `job_revision` as `review_revision` when
+reusing an approval. A mismatched approval is rejected. An explicit approval without a
+revision remains a one-call decision for compatibility. Revision values are local to the
+current session and build. Preview and failed edits rely on SolidCraft's scratch and
+transaction handling. If file output is interrupted, review any files already written.
+
 **Stacked** slicing uses one direction. Enable **Interlock with a second slice direction** for two angled sets, perpendicular by default. Each direction has independent count or spacing and Euler controls. Rotations apply about world X, Y, and Z in that order. The Z setting also orients the section plane’s 2D frame.
 
 The plugin derives automatic spacing from the body’s extent along the slice direction and displays the maximum count for the selected stock thickness. Spacing is at least one material thickness. To omit planes, enter 1-based numbers or inclusive ranges in either direction, such as `2,5-7`. Separate pieces on the same plane become separate bodies and receive island suffixes such as `A-1.1`.
 
 Mesh prechecks use world coordinates so moved component instances are sliced in place. The plugin skips planes that miss the surface and nudges planes that coincide with mesh vertices. If section fitting fails, it retries at the same plane using closed contours from the intersecting triangles. It reports empty and invalid sections and estimates thin profiles from their projected bounding boxes.
 
+For designs with multiple bodies, enter the exact unique body name. In a stacked job,
+disable the second direction. Its omission list is then ignored. Omission numbers apply
+to the feasible sequence after scaling and thickness limits. Leaving no slices is an error.
+Preview and run replies report `units`, `max_slices` (thickness capacity), `planned_slices`
+(before omissions), `slice_sets` (generated counts) and `stack_labels` (stacked jobs only).
+Stacked islands are numbered by their slice-plane bounding boxes, starting at minimum
+X then minimum Y. Editing geometry can change suffixes. See the [two-body example](tests/prepare-a-model.md).
+
 ## Dowels, half-laps, and fit
+
+Keep at least one usable section in each enabled set. Preview and Run report
+`part_labels` in set order and preserve the original numbers after omissions.
+For crossing sets, `interlocking.joint_ids` lists verified pairs such as
+`A-2/B-2`. Each rejected crossing includes its `joint_id` and reason.
+If a slot would remove a wall, overlap another slot or sever a part, the
+planner skips both cuts. If SolidCraft reports a split or removed body during
+cutting, the operation stops. Adjust spacing, angles or fit before retrying.
 
 - **Dowels.** With only one direction active, enable dowel connections in **Setup**. The planner tries to fit two spaced round holes per island and shares indexing locations across neighboring slices where possible. If an island cannot meet those conditions, it remains in the output and is identified in the warnings.
 - **Half-laps.** For each mating island pair, the plugin divides the shared material along the intersection line into equal lengths, excluding holes and gaps. It cuts complementary slots from opposite ends to the split. The planner tests both entry orientations and can choose separate entry sides for disconnected bodies. Slots on one body keep a common entry side. A valid slot needs walls at its end, must leave its island connected, and must preserve stock needed by other joints.
 - **Kerf and fit.** Enter the full cut width as **Laser kerf** and a signed **Joint fit tolerance** under **Manufacturing**. The programmed dowel diameter or slot width is the nominal dimension plus the fit offset minus the kerf. Positive fit loosens the joint and negative fit tightens it. For perpendicular half-laps, the nominal width equals stock thickness. Oblique crossings need wider slots to clear the mating slice across its thickness.
 
 ## Preview and assembly
+
+Numbered previews of axis-aligned rectangular boxes can reuse the first
+section within one preview. Only visible layers need solids. The full
+sequence still determines numbering and sheet placement. Hollow, dowelled,
+interlocked and nonuniform cuts use the standard path. Run regenerates
+every retained layer. No preview geometry persists across edits.
+
+For a numbered preview, check **Messages** for the current label, approach
+in model XYZ and slot mates. When a layout or guide is requested, the
+preview also computes the sheet number and clockwise turn without writing
+files. Select **Check insertion paths** to check a model with export off.
+An unchecked step still needs review. A printable guide always checks paths.
+The result includes the ordered `assembly_steps` and an `assembly_map`
+with step status, station, sheet, rotation, direction and slot roots in mm.
+Model-only jobs have no sheet or turn. Step 0 shows all parts.
 
 Enable **Preview** to see how the current inputs slice the design. **Run** creates the **SlabLabs Output** component, with generated slices, slots, and dowel features in their world positions. Part identifiers correspond to the cutting layouts. Direction 1 uses the `A` prefix and Direction 2 uses `B`.
 
@@ -59,9 +104,32 @@ Run checks the cut solids for interference beyond the kerf and fit allowance, co
 
 Choose a material-thickness profile and stock-sheet preset or enter custom dimensions. Custom stock width and height start at a minimum of 400 mm. If a part exceeds the available area, the sheet grows to fit it plus margins. Part spacing and edge margins apply during packing.
 
-**Rectangles** packs bounding rectangles at 0° or 90°. **Contours** tries to fit supported exterior profiles more tightly at the same rotations, checking spacing and margins and using rectangles as a fallback. It treats internal holes as occupied and keeps a different layout only when it saves a sheet. The export result reports any savings.
+**Rectangles** compares row packing with free-rectangle placements at 0°
+or 90°. It also tries groups of four matching parts with alternate rotations.
+It prefers fewer sheets, then more parts on earlier sheets, then smaller
+occupied bounding areas. Above 256 parts or when a search reaches its
+work limit, the row layout remains available. These heuristics do not
+guarantee an optimal layout.
 
-Material utilization divides net part area, with openings and dowel holes deducted, by the full stock area including margins. It appears per sheet and for the full job in the export result and appears on each sheet’s DXF guide. If a sheet contains unclosed cut contours, utilization is reported as unavailable.
+**Contours** starts from the selected rectangular layout and tries to empty
+sheets using exterior cut profiles. It respects margins and spacing, treats
+holes as occupied and retains a change only when it saves a sheet. The
+reported savings are relative to the selected rectangular layout.
+
+The result includes the margin, spacing, original rectangular sheet count and
+number of sheets saved. `nesting_rectangular_parts` lists parts that used their
+bounding rectangles for contour checks. A `nesting_fallback` value of
+`no_clear_placement` means the search found no further complete move.
+`search_budget_exhausted` means the search reached its work limit. Both
+keep the last complete layout, including any earlier savings.
+
+Material utilization divides net part area, with openings and dowel holes deducted, by the full stock area including margins. It appears per sheet and for the full job in the export result and on each sheet’s DXF guide.
+
+If a fitted outline cannot be measured on a stack without dowels, SlabLabs
+takes a fresh section of the generated solids and reports the affected labels
+in `recovered_sheet_parts`. The island count must match. Unresolved open
+paths and missing, duplicated or mismatched part labels stop sheet output.
+The SVG option remains a preview.
 
 ## Editable sheets in SolidCraft
 

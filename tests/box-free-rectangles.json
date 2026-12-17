@@ -1,0 +1,14 @@
+{
+  "entry":"stack",
+  "design":"box_reference.sc",
+  "params":{"distribution":"count","slice_count":20,"sheet_margin_mm":5,"part_spacing_mm":1,"export_assembly":true,"export_preview_svg":true},
+  "expect":{"reply":{"result":{
+    "sheets":2,"sections_written":20,
+    "material_utilization":{"per_sheet":[{"part_area_mm2":128000,"percent":80},{"part_area_mm2":32000,"percent":20}]},
+    "nested_layout":{"sheets":[
+      {"sheet":1,"part_labels":["A-1","A-2","A-3","A-4","A-5","A-6","A-7","A-8","A-9","A-10","A-11","A-12","A-13","A-14","A-15","A-16"]},
+      {"sheet":2,"part_labels":["A-17","A-18","A-19","A-20"]}
+    ]},
+    "insertion":{"steps":20,"clear":true}
+  }}}
+}
