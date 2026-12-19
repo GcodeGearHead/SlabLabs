@@ -6,7 +6,7 @@ Use the channel that best matches what you need. This repository is a volunteer-
 
 Before opening an issue:
 
-1. Check [Use the plugin](README.md#use-the-plugin) and [limits and detailed functionality](Functionality.md#current-limits).
+1. Check the [How To Manual](HOW_TO.md#troubleshooting), [Use the plugin](README.md#use-the-plugin) and [limits and detailed functionality](Functionality.md#current-limits).
 2. Confirm that you are using SolidCraft 0.55.0 or later and note your plugin version.
 3. For assembly warnings, try the [desktop assembly check](tests/README.md#desktop-assembly-check). Include the step, moving part, obstacle IDs, stock thickness, kerf and fit tolerance when reporting a blocked path.
 4. If the guide is missing, enable **Printable assembly guide**, run again and look for `<prefix>-assembly.html` in the folder granted to `exports`. Check Messages for the filename and warnings.

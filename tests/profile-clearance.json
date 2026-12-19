@@ -1,0 +1,21 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 4,
+    "minimum_clearance_mm": 3,
+    "part_spacing_mm": 1,
+    "stock_rotation": false,
+    "export_combined": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "rotation_allowed": false,
+        "part_spacing_mm": 3,
+        "sections_written": 4
+      }
+    }
+  }
+}

@@ -8,7 +8,8 @@
     "export_assembly": true,
     "export_individual": false,
     "export_combined": true,
-    "export_zip": false
+    "export_zip": false,
+    "acknowledge_warnings":true
   },
   "expect": {
     "reply": {
@@ -17,7 +18,10 @@
           "A-3.1",
           "A-3.2"
         ],
-        "sections_written": 6
+        "sections_written": 6,
+        "export_review": {
+          "status": "approved"
+        }
       }
     },
     "files": [

@@ -1,0 +1,157 @@
+# SlabLabs How To Manual
+
+For SlabLabs 0.6.50 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
+
+[First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
+
+## First run
+
+1. Download [slablabs.zip](dist/slablabs.zip). Set **Preferences → Plugins → Max plugin host calls** to at least **5,000**. In SolidCraft open **Preferences → Plugins → Install plugin** and select the ZIP. Review the updated permissions. Use a dedicated read-only folder for **imports** and a separate write-only folder for **exports**. SlabLabs also uses per-user storage for profiles and design storage to identify generated components.
+2. Open a copy of the [reference box](tests/box_reference.sc). Confirm the design uses mm.
+3. On **Model**, click the **Plugins** group label to open its menu, then select **SlabLabs**. Expand the section headings to find the controls. Leave **Setup → Body name** blank for the single box. Leave **Previous output** at **Generate as new**.
+4. Under **Slice Direction 1**, choose **count** and enter **3** for **Requested slice count**. Leave the second direction off. Under **Manufacturing**, leave **Fabrication preset** at **None (individual settings)**, choose **3 mm** under **Material profile** and **400 × 400 mm** under **Stock preset**.
+5. Check **Profile management → Library action**. Choose **None (slice normally)**. Under **Export**, enable **Create editable sheet layout** and leave all file formats off.
+6. With **Preview** enabled, inspect the stack. Click **Run**. In the Browser look for **SlabLabs Output** with three slices and **Nested Sheet DXF** with the cut and guide sketches. The source remains in the design, hidden. No external files should appear.
+7. Save the SolidCraft design to keep the generated components and their ownership information. Use **Undo** to undo model changes. Closing the dialog discards its temporary preview.
+
+## What do you want to save?
+
+| Goal | Where to go | Where the result lives |
+|---|---|---|
+| Use settings once | Manufacturing, then Run with Library action set to None | Current job. No library record |
+| Reuse material or sheet settings in other designs | Profile management → Save profile only | SolidCraft user library |
+| Keep a recipe and generate geometry together | Profile management → Save profile and slice | User library plus the open design |
+| Keep slices and editable sheet sketches | Run, then save the SolidCraft design | The design file |
+| Share a material, stock or preset | Profile management → Export profile | A JSON file in exports |
+| Send cut sheets to another application | Export → choose file formats and Run | Files in exports |
+
+**Manufacturing selects what to use. Profile management selects what Run does to the library.** After a library action, check that **Library action** is back on **None (slice normally)** before the next ordinary Run. Saving a profile alone produces no slices. Saving or deleting a profile is independent of model Undo.
+
+## Save a material
+
+This example uses a sample called **6mm Birch**. Enter measured values for your stock and cutter before fabrication.
+
+1. Open **Manufacturing**. Set **Fabrication preset** to **None (individual settings)**. Choose **Custom material**. This reveals the editable thickness and material settings.
+2. Set **Material thickness** to **6**. Enter **Birch** under **Material category (optional)**. The category describes the stock. It never creates another profile.
+3. Enter **Laser kerf** and **Joint fit tolerance**. For an example with measured kerf 0.15 and fit −0.10, a nominal 6 mm perpendicular slot becomes 5.75 mm before cutting. The formula is nominal width plus signed fit minus kerf. Do not compensate twice in CAM. Use your own calibration and check a physical coupon.
+4. Set any known manufacturing limits. **Minimum wall** is the smallest remaining web of material you will accept. A 6 mm sheet does not imply a 6 mm minimum wall. Zero for wall, feature or piece means unknown. A named profile shows an unset wall as **not set**. Unverified limits may require acknowledgement before export.
+5. **Minimum clearance** limits how close parts can be on the sheet. Disable **Allow material rotation** for a fixed orientation. Grain direction and preferred joint are recorded preferences. Choosing Finger, Butt or Puzzle does not split a part in this version. Choosing **Other** reveals **Custom joint name**.
+6. Expand **Profile management**. Set **Library action** to **Save profile only**. **Record to manage** and **Save as** now appear. Choose **material** and enter **6mm Birch** in **Save as**. Click **Run**.
+7. Reopen SlabLabs and select **Manufacturing → Material profile → 6mm Birch**. Verify the thickness, category and limits. Leave **Library action** at **None (slice normally)** to slice with this material.
+
+The built-in choices marked **thickness only** set one dimension. Select the named material to load its kerf, fit, rotation, category and limits together. If two similar names appear, compare their settings before renaming or deleting either.
+
+## Save stock
+
+1. Under **Manufacturing**, set the fabrication preset to **None**. Select **Stock preset → Custom stock**. Width and height become editable.
+2. Try **600** for width, **400** for height, **5** for edge margin and **1** for spacing between parts. Set **Allow stock rotation** as appropriate.
+3. Under **Profile management**, choose **Save profile only → stock**. Set **Save as** to **Workshop 600** and click **Run**.
+4. Reopen and select **Workshop 600** from **Stock preset**. Verify margin and spacing as well as dimensions. A built-in **size only** choice changes dimensions alone.
+5. Select **6mm Birch** separately. If the material minimum clearance is 2 and the stock spacing is 1, the layout uses 2. Rotation requires permission from both records.
+
+### Choose sheet sizing
+
+1. Under **Manufacturing**, choose **Stock preset → Custom stock**. Enter the full sheet dimensions and the margin for each edge. A 5 mm margin removes 10 mm from each usable dimension. A built-in size supplies the dimensions. A saved stock or fabrication preset also supplies its sizing mode.
+2. Choose **Sheet sizing → Fixed** for a real sheet or machine bed. If any part cannot fit, SlabLabs stops the layout. **Scroll to the top of the plugin dialog** to see the affected part, usable area and rotation status. The fields may shift down slightly when the message appears. Increase the sheet dimensions, reduce the model size, or switch to Automatic. Accepting export warnings cannot override this check. **Split oversized parts** is disabled in this build.
+3. Choose **Automatic** to treat the entered dimensions as minimums. Both stock and material must allow rotation for a 90° turn. SlabLabs tries allowed orientations before enlarging the sheet. No oversize warning appears. Check the actual dimensions before cutting.
+4. Save the stock or fabrication preset to reuse this choice. Older records load as Automatic. Model-only runs without layout or file output do not need a sheet.
+
+For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock fails. Automatic can grow it to 110 × 80 mm. A 70 × 110 mm sheet can fit the same part with a quarter turn.
+
+## Save a fabrication preset
+
+1. Set **Fabrication preset** to **None**. Select material and stock independently. Configure scaling, slice directions, omissions, joints and nesting.
+2. Choose **Profile management → Save profile only → preset**. Enter a name such as **Birch cross ribs**, then click **Run**.
+3. In a fresh dialog select that name under **Manufacturing → Fabrication preset**. Individual material and stock selectors disappear because the preset contains snapshots of both. Renaming or editing their original records does not rewrite a saved preset.
+4. Choose the source for this design. Re-select any hollowing faces and choose the desired output formats. Source references, filenames, permissions and acknowledgements do not travel with a preset.
+5. Choose **None (individual settings)** to return to the two independent selectors. To edit saved values, start in a fresh dialog, load the record first, switch to custom values and verify the displayed fields before saving. SolidCraft can retain a value you have already edited in the open form.
+
+## When library fields appear
+
+Open **Profile management**. **Library action** determines the fields below it. A **Saved record** list contains only the selected **Record to manage** type.
+
+| Library action | Fields to use | What Run does |
+|---|---|---|
+| None (slice normally) | Select profiles under Manufacturing | Slice without changing the library |
+| Save profile only | Record to manage, Save as, If name exists | Save the current values without slicing |
+| Save profile and slice | Same as above | Save and generate. An unchanged repeat reuses the same record |
+| Rename profile | Record to manage, Saved record, New name | Change only the library name |
+| Duplicate profile | Record to manage, Saved record, New name | Create a separate copy |
+| Delete profile | Record to manage, Saved record, Confirm replacement or deletion | Remove the selected user record |
+| Export profile | Record to manage, Saved record, Transfer filename | Write a portable copy |
+| Import profile | Record to manage, Transfer filename, If name exists | Read a portable file and save its record locally |
+
+**If name exists** defaults to **Cancel**. **Replace** reveals a confirmation checkbox. **Rename** reveals **New name** and keeps both records. To edit the original, save under its current name, choose **Replace** and confirm. To change only the name, use **Rename profile**. Built-in choices remain available. Export an important record before deleting it.
+
+## Transfer a profile
+
+1. On the first installation choose **Export profile**, the type and **Saved record**. Type a fresh filename with the matching suffix. Use a filename alone, without a drive or folder.
+2. Click **Run** and check the approved exports folder. Copy that file to the other installation's approved imports folder.
+3. On the destination choose **Import profile**, the same type and exactly the same filename. Choose a collision policy, then **Run**. The name is read from the file.
+4. Reopen **Manufacturing** and compare the loaded settings. A denied read, damaged file or unsupported version leaves the library unchanged.
+
+| Record | Example filename |
+|---|---|
+| material | `Birch.slablabs-material.json` |
+| stock | `Workshop.slablabs-stock.json` |
+| preset | `Ribs.slablabs-preset.json` |
+
+## Regenerate after a change
+
+**Setup → Regeneration** is **Manual**. SolidCraft can notify a read-only listener about changes but cannot use that listener to edit the design. Changing a setting can refresh Preview. Only an explicit Run commits new geometry. No background job writes files.
+
+**Checking a manual edit** — After Run, keep the design tab open. Edit **Nested Sheet DXF → Sheet 001 Cut**, add a short line away from the cuts, and finish the sketch. Return to **Model**. Click the **Plugins** group label to open the menu and choose **SlabLabs** again, just as on the first run. Keep the same design tab open. Cancel the plugin and check that the line remains. If SolidCraft asks to save changes to the named design, choose **Cancel** to keep working. Save before closing the design, or use **Save As** for a test copy. Saving a library profile is unrelated.
+
+1. Keep the dialog open to retain unsaved controls while adjusting values. For work across sessions save a preset. After editing the source in SolidCraft, reopen SlabLabs if needed. A blank **Body name** reuses the tracked source or the only body on a first run. For another source, enter the exact Browser name.
+2. Read the hint under **Previous output**. **Edited output detected** means the generated sketch summary changed. **Stale** means the source or settings changed. Both warnings can appear together. A large-design notice means live edit detection was deferred. Review the source and the latest component names. The plugin checks the source, settings and generated components when you use it. It does not mark the Browser continuously. Inspect any manual edits yourself, especially changes that keep the same number of sketch entities.
+3. On large designs, SlabLabs may defer ownership and detailed geometry checks to Preview and Run. Inspect manual edits yourself before confirming replacement. If live inspection is unavailable, the dialog keeps replacement disabled. Opening a smaller design or undoing unneeded generations can restore live checks.
+   Choose how to handle the previous result. **Generate as new** hides the last verified slice component and its DXF layout for this source. To see the old work again, turn on visibility for those components in the Browser. **Replace previous** appears only for identified output. Review the target and tick **Replace the identified output and discard its edits**. **Cancel** or the dialog's Cancel button leaves existing geometry in place.
+4. Review the current preview and any export settings before Run. Clear file options when you only want a new model. A replacement can discard manual changes to the identified components. It never cleans up old external files. Use a fresh output prefix to preserve earlier exports.
+5. Check the Browser. The newest generated set becomes the next replacement target. Older sets and outputs created before ownership tracking remain separate. Use Undo to restore a replaced result if needed.
+
+If the source disappeared, restore it or enter another valid body name and generate as new. If an output component was renamed, moved, removed or gained other features, replacement may be unavailable. Never rename unrelated work to imitate a SlabLabs component. A scaling or hollowing job uses a hidden working copy to preserve the source.
+
+## Adjust the model and slice sets
+
+| Goal | Control and expected change |
+|---|---|
+| Resize the model | **Scaling → Final model size**. Uniform reveals Longest dimension. Per axis reveals X, Y and Z. Original preserves scale. |
+| Hollow a solid | Enable **Hollow model before slicing** under Setup. Pick faces and set inward wall thickness. This is separate from the material minimum wall. |
+| Change slice quantity | Select **count** and set Requested slice count, or choose **spacing** and set Slice spacing. Check the feasible maximum for the current thickness. |
+| Omit layers | Use one-based numbers such as `2,5-7` in the relevant omission field. Original part numbers remain identifiable. |
+| Align a stacked model | Enable **Connect slices with dowel holes** to reveal Dowel diameter. Inspect highlighted islands and hole placement before cutting. |
+| Make interlocking ribs | Enable **Interlock with a second slice direction**. Set its distribution, rotations and omissions independently. Dowel controls for stacked slices disappear. Keep the directions nonparallel. |
+| Inspect assembly | Under **Assembly**, leave **Assembly preview step** at 0 for all parts. Increase it to reveal the sequence. Run still includes every retained part. |
+
+## Export and assemble
+
+1. Set **Profile management → Library action** to **None (slice normally)**. Under **Manufacturing** verify stock dimensions, margins, clearance and rotation. Choose rectangles for the baseline layout or contours for optional compaction.
+2. Under **Export**, decide whether to create the editable sheet layout in the design. This option is independent of writing files. Set a fresh **Output file prefix** and select the formats you need. **Printable assembly guide** is under **Assembly**.
+3. Enable **Check insertion paths** to inspect assembly without saving a guide. Read **Messages** and the Export hint. Critical findings block files. For advisory warnings, inspect each affected part and only then tick **I acknowledge these warnings**. If an earlier acknowledgement expires, clear the tick, review again and reselect it.
+4. Run and inspect the files in exports. Confirm actual stock size, part labels, cut paths and scale before using CAM. SVG is a review preview. Print PDF at actual size. Test kerf and fit on scrap, then dry-fit before cutting the whole job.
+5. Open the HTML guide and compare the part label, sheet, approach and mating slots at each step. A blocked insertion requires review. A clear path check cannot verify real-world tool clearance or strength.
+
+| Choice | Example with prefix `sample` |
+|---|---|
+| Separate or combined DXF | `sample-sheet-001.dxf` or `sample-all-sheets.dxf` |
+| ZIP of separate DXFs | `sample.zip` |
+| Layout preview | `sample-layout.svg` |
+| PDF or EPS | `sample-all-sheets.pdf` or `sample-sheet-001.eps` |
+| Printable guide | `sample-assembly.html` |
+
+## Troubleshooting
+
+| Symptom | Check first |
+|---|---|
+| Run finished but no slices appeared | Check Library action. Save profile only, Rename, Duplicate, Delete, Import and Export are library operations. Also check Previous output for Cancel. |
+| A profile is missing from exports | A saved profile lives in SolidCraft. Choose Export profile to write JSON. |
+| Width, thickness or other values are hidden or locked | Clear the complete fabrication preset first. Select Custom stock or Custom material to edit individual values. |
+| Two similar names are listed | They are separate saved records. Compare the category, kerf and limits. Rename a record to distinguish it. |
+| The new name field is missing | Choose Rename profile or Duplicate profile, or set If name exists to Rename when saving or importing. |
+| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.50 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
+| Run stops after changing stock size | Scroll to the top of the plugin dialog. Check the part size against the sheet minus two margins and review both rotation permissions. |
+| No replacement checkbox appears | Select Replace previous. If unavailable, the source or ownership could not be verified. Generate as new. |
+| The plugin refuses to write files | Check Messages, review warnings, permissions and the chosen folder. If a transfer failed midway, review completed and missing files by part and retry with a new prefix. |
+| The plugin reaches its host-call ceiling | Check the 5,000-call preference, reduce slice counts or simplify the source. Try a model-only run. |
+
+See the [functionality reference](Functionality.md) for calculation details, [README](README.md) for installation and [roadmap](ROADMAP.md) for planned capabilities.

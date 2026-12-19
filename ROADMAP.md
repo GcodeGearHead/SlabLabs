@@ -1,8 +1,10 @@
 # Roadmap
 
-## Available in 0.6.40
+## Available in 0.6.50
 
-The [0.6.40 interim candidate](dist/slablabs.zip) passed inspection and all 61 host cases on SolidCraft CLI 0.67.0 with a 5,000-call ceiling. All 24 Rust tests passed. See the [assembly review](tests/follow-assembly-steps.md), [sheet measurements](tests/lay-out-sheets.md), [interlocking results](tests/generate-parts.md) and [stacked slicing results](tests/prepare-a-model.md). Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
+The [0.6.50 package](dist/slablabs.zip) is pending release. The maintainer passed the desktop checks for export review, saved profiles, manual regeneration and fixed or automatic stock sizing. See the [release notes](RELEASE_NOTES.md) and [stock measurements](tests/stock-sizing.md).
+
+The 0.6.50 build passed package inspection and all 77 host cases on SolidCraft CLI 0.67.1 with a 5,000-call ceiling. All 40 Rust tests passed. See the [assembly review](tests/follow-assembly-steps.md), [sheet measurements](tests/lay-out-sheets.md), [interlocking results](tests/generate-parts.md) and [stacked slicing results](tests/prepare-a-model.md). Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
 
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
@@ -28,7 +30,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 #### Phase 2 — Model and material setup
 
 - [x] Use SolidCraft solid/mesh bodies and allow a body name when a design contains multiple bodies.
-- [x] Accept custom sheet dimensions and margins; start at 400 mm minimum and expand the sheet to fit the largest part.
+- [x] Support [fixed and automatic sheet sizing](tests/stock-sizing.md), with 400 × 400 mm defaults, margins and rotation limits. Part splitting remains unavailable.
 - [x] Apply kerf compensation to dowel-hole diameter.
 - [x] Add reusable stock-sheet presets and material-thickness profiles.
 - [x] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits safe body resizing.
@@ -49,7 +51,9 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 - [x] Pack bounding rectangles on custom sheets with margins, spacing, and 90-degree rotation.
 - [x] Compare row and free-rectangle placement, including alternating groups of four matching parts. Verify the 400 mm reference sheet at 80% utilization.
-- [x] Grow undersized stock dimensions to fit the largest part plus margins.
+- [x] In Automatic mode, check allowed orientations and grow stock only as needed for every part plus margins.
+- [ ] Make fixed-stock errors easier to notice when the top of the dialog is out of view. Check available host controls and test with Manufacturing expanded.
+- [ ] Add optional part splitting for oversized parts and verify each resulting piece fits the usable sheet.
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
 - [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
 - [x] Place cut contours, openings/dowel holes, and non-cutting guides on separate DXF layers.
@@ -100,7 +104,25 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Confirm responsiveness and host-call use on small, typical, and large reference designs.
 - [ ] Update screenshots, installation instructions, known limitations, and the completed checklist for each release.
 
+## Regeneration follow-up
+
+- [ ] Automatic regeneration requires an edit-capable change event, coalescing, recursion protection and safe replacement tests. SolidCraft 0.67.1 accepts read-only listeners. Use manual Run.
+
 ## Completed
+
+**0.6.50 implemented, pending release.** Added Fixed and Automatic sheet sizing, smaller custom sizes, preset migration and rotation-aware fit checks. The [desktop stock checks](tests/stock-sizing.md) passed. Splitting remains disabled.
+
+**0.6.47–0.6.49 implemented, pending release.** Reduced dialog work on large designs, hid previous components on Generate as new and displayed edit and stale warnings together.
+
+**0.6.46 implemented, pending release.** Manual regeneration, source protection, generate-as-new, confirmed replacement and cancellation. See the [How To Manual](HOW_TO.md) and [regeneration tests](tests/prepare-a-model.md#phase-9-regeneration-review).
+
+**0.6.45 implemented, pending release.** Manufacturing now lists saved records alongside the built-in choices. Profile management supports rename without changing the record ID, category or measurements.
+
+**0.6.44 implemented, pending release.** Added a preferred joint menu, named the slicing and profile-only actions explicitly and made Save profile and slice repeatable after Undo.
+
+**0.6.43 implemented, pending release.** Saved material and stock profiles, self-contained fabrication presets, scoped JSON transfers and explicit collision handling. See [profile verification](tests/prepare-a-model.md#phase-8-profile-review).
+
+**0.6.42 implemented, pending release.** Added critical export blocks, a revision-bound acknowledgement checkbox, live warning estimates and file and part inventories for interrupted transfers. These safeguards supersede the earlier guide exception and interlock override.
 
 **0.6.40 interim candidate.** Added bounded free-rectangle nesting and
 section reuse in numbered box previews. Desktop checks A–C passed on
@@ -133,7 +155,7 @@ handling, cancellation checkpoints, a host-call reserve and bounded section repa
 See [tolerance evidence](tests/tolerances.md) for thresholds and pending desktop and
 physical checks.
 
-The repository ZIP includes changes through 0.6.40. A tagged release and
+The repository ZIP includes changes through 0.6.50. A tagged release and
 physical dry fits are pending.
 
 - [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.
@@ -190,7 +212,7 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
    - **Partial:** Face-selected inward hollowing is available before slicing. Mesh simplification, thickening, and shrinkwrapping remain planned, where SolidCraft supports them.
 
 2. **Manufacturing and material settings**
-   - **Available:** Stock presets, custom dimensions, margins, part spacing, and automatic minimum fit.
+   - **Available:** Stock presets, custom dimensions, margins, part spacing, and fixed and automatic sizing.
    - **Complete:** Apply kerf and signed fit compensation to dowel-hole diameters and interlocking slot widths.
 
 3. **Slicing and construction algorithms**

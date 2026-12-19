@@ -1,0 +1,19 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "output_action": "Cancel",
+    "export_combined": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "cancelled": true,
+        "files": []
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

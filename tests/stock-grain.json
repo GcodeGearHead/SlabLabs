@@ -1,0 +1,19 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "sheet_width_mm": 70,
+    "sheet_height_mm": 110,
+    "sheet_margin_mm": 5,
+    "sheet_sizing": "Fixed",
+    "rotation_z_deg": 0,
+    "stock_rotation": false,
+    "rotation_x_deg": 90
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "does not fit fixed stock"
+  }
+}

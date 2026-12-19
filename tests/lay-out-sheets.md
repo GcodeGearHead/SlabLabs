@@ -85,7 +85,7 @@ Two disposable variants of the box job exercised the write loop. Returning
 Returning `PermissionDenied` on write two reported one completed write and
 named all seven outstanding files in order. Both expected error cases passed.
 This tests the publication boundary. An interactive advisory acknowledgement
-and cancellation workflow is still pending Phase 7. No diagnostic instrumentation
+and cancellation workflow was pending at that baseline. No diagnostic instrumentation
 is included in the installable ZIP.
 
 The maintainer passed desktop checks A, B and C on 0.6.38. The first
@@ -103,3 +103,34 @@ retained 100 × 80 mm dimensions, respected 5 mm margins and had at least
 1 mm clearance. The Guides sketches reported 80% and 20% respectively.
 The earlier 15 + 5 inventory above is historical. Regenerate guides and
 fabrication files together after upgrading.
+
+
+## Phase 7 export review (0.6.42)
+
+Use a fresh export folder and reopen the same source between runs. Check actual files as well as Messages. A saved file on any blocked test fails the review.
+
+- Mixed findings. Use cat-interlock-export-warning with both DXF and guide enabled. Inspect thin sections and rejected joints. Even the checked acknowledgement in cat-interlock-export-accepted must leave both outputs disabled. Repeat with guide only.
+- Cancel and approve. Use cat-review-cancel. Check A-3.1 and A-3.2 and cancel before Run. Reopen, select the same outputs and tick **I acknowledge these warnings** under Export after review. Compare with cat-assembly-warning. Expect the guide only after approval. Confirm the estimate or review hint appears in the dialog and no code is requested.
+- Stale review. Use box-insertion-tight. Review the step 2 obstacle, then change fit while retaining a tight slot. The earlier acknowledgement must expire and withhold files while warnings remain. Change the source and repeat. Clear any stale tick and acknowledge the new warnings. Never treat an approved collision warning as a verified dry fit.
+- Interrupted transfer. Run the Rust phase7 tests. Simulate a denied second write after sheet 1, check sheet 2 and its part are flagged incomplete, and verify the untouched archive lists both parts. Retry with a fresh prefix. Any further write after denial, lost prior file, incomplete inventory or success message on failure fails this test.
+
+Historical 0.6.41 results on SolidCraft CLI 0.67.0 at 5,000 host calls per case:
+62 passed, none failed or skipped. All 26 Rust tests passed. Package inspection
+passed. A disposable build forced preview for the cat warning, mixed cat and
+tight box fixtures with a write trap. Both advisory codes matched Run and the
+mixed cat was blocked. A fourth probe denied the PDF after the SVG and
+returned an incomplete export error. The Rust test checks the exact file and
+part inventory. No probe code is included in the ZIP. Interactive cancellation
+and desktop Messages still need confirmation.
+
+### 0.6.42 checkbox verification
+
+SolidCraft CLI 0.67.0 passed 62 cases with no skips at 5,000 host calls.
+All 26 Rust tests, formatting, the WASM check and package inspection passed.
+A disposable preview build with a write trap checked the tight box, mixed
+cat and advisory cat. The three-slice cat hint identified thin A-3 and
+possible unsupported A-3.1 and A-3.2. The larger concave stack passed after
+limiting live stack estimation to four slices. Verify checkbox rendering,
+expiry and cancellation in the desktop app. The hook receives current inputs
+and cannot compare full advisory lists between Preview and Run.
+Desktop follow-up for 0.6.42: the maintainer passed Tests B and C for acknowledgement and expiry.

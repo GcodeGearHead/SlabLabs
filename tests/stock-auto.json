@@ -1,0 +1,25 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "sheet_width_mm": 80,
+    "sheet_height_mm": 80,
+    "sheet_margin_mm": 5,
+    "sheet_sizing": "Automatic",
+    "rotation_z_deg": 0,
+    "rotation_x_deg": 90
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "sheet_size_mm": [
+          110,
+          80
+        ],
+        "sheets": 1
+      }
+    }
+  }
+}

@@ -1,5 +1,16 @@
 # Plugin regression cases
 
+## 0.6.50 verification
+
+All 40 Rust tests and 77 host cases passed with no skipped host cases. Use SolidCraft CLI 0.67.1 and the [5,000-call configuration](../README.md#build-from-source). The CLI default of 256 host calls is too low for this package.
+
+- [Export review and approval expiry](lay-out-sheets.md#phase-7-export-review-0642)
+- [Saved records and transfers](prepare-a-model.md#phase-8-profile-review)
+- [Regeneration, cancellation and Undo](prepare-a-model.md#phase-9-regeneration-review)
+- [Fixed and automatic stock sizing](stock-sizing.md)
+
+## Fixtures
+
 The JSON files exercise the plugin through `solidcraft-cli plugin test` on scratch designs. The box, sloped prism, curved concave prism, and small-gap mesh are copied from `assets/test_files` so the cases can run independently. `cat_model.sc` was imported from `../assets/test_files/Low_Poly_Cat.stl`; its attribution and CC BY-NC 4.0 terms are documented in [the test-file README](../assets/test_files/README.md).
 
 `box-coincident-sets.json` checks coincident-slice reuse through the output body count. `box-partial-coincident-sets.json` checks partial overlap between differently spaced sets.

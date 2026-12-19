@@ -81,6 +81,8 @@ struct PackSheet {
 
 mod assembly;
 mod interlock;
+mod profiles;
+mod regeneration;
 mod sheet_export;
 
 struct Plugin;
@@ -89,7 +91,7 @@ impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         let params: Value = serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
         match entry.as_str() {
-            "stack" => run_stack(&params),
+            "stack" => profiles::execute(&params),
             _ => Err(invalid("entry", format!("unknown entry `{entry}`"))),
         }
     }
@@ -100,12 +102,26 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         if entry != "stack" {
             return Ok("{}".into());
         }
-        let Ok(values) = serde_json::from_str::<Value>(&values) else {
+        let Ok(mut values) = serde_json::from_str::<Value>(&values) else {
             return Ok("{}".into());
         };
         HOST_CALLS.set(0);
         let mut patches = serde_json::Map::new();
         patches.insert("review_revision".into(), json!({"visible":false}));
+        patches.insert("acknowledge_warnings".into(),json!({"enabled":false,"hint":"Select a valid body and file output to review warnings."}));
+        regeneration::defaults(&mut patches);
+        patches.insert("split_parts".into(),json!({"enabled":false,"hint":"Part splitting is unavailable. Resize the stock or use Automatic."}));
+        if profiles::dialog(&mut values, &mut patches) {
+            return Ok(Value::Object(patches).to_string());
+        }
+        let loaded = if values.get("active_material").is_some()
+            || values.get("active_stock").is_some()
+            || values.get("active_preset").is_some()
+        {
+            Some(patches.clone())
+        } else {
+            None
+        };
         patches.insert(
             "spacing_auto_reference_mm".into(),
             json!({"visible": false}),
@@ -143,10 +159,6 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             "assembly_interlock_status".into(),
             json!({"visible": second_enabled, "enabled": false, "hint": "Select a body and set both slice directions to check the planned joints."}),
         );
-        patches.insert(
-            "accept_interlock_errors".into(),
-            json!({"visible": second_enabled}),
-        );
         patches.insert("connect_slices".into(), json!({"visible": !second_enabled}));
         patches.insert("rod_diameter_mm".into(), json!({"visible": dowels_enabled, "hint": if dowels_enabled { "Preview keeps every slice; unreachable slices are red and their numbers appear in the warning." } else { "" }}));
         let custom_material = preset(&values, "material_profile") == "Custom";
@@ -169,10 +181,6 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         let Ok(thickness) = material_thickness(&values) else {
             return Ok(Value::Object(patches).to_string());
         };
-        let body_name = values
-            .get("body")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty());
         for key in if second_enabled {
             vec!["spacing_mm", "set2_spacing_mm"]
         } else {
@@ -186,20 +194,16 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 patches.insert(key.into(), json!({"value": thickness}));
             }
         }
-        let Ok(design) = run_json(
-            "document.inspect",
-            json!({
-                "bodies": true, "measure": true, "timeline": false
-            }),
-        ) else {
+        let old = regeneration::previous().unwrap_or(Value::Null);
+        let Ok(design) = regeneration::dialog_design(&values, &old) else {
+            patches.insert("body".into(),json!({"hint":"Live inspection unavailable. Run checks the source. Generate as new to preserve prior results."}));
             return Ok(Value::Object(patches).to_string());
         };
-        let Some(bodies) = design.get("bodies").and_then(Value::as_array) else {
+        let Ok(body) = regeneration::source(&design, &values, &old) else {
+            patches.insert("body".into(),json!({"hint":"Source missing or ambiguous. Enter the exact source body name. Previous results are preserved."}));
             return Ok(Value::Object(patches).to_string());
         };
-        let Ok(body) = select_body(bodies, body_name) else {
-            return Ok(Value::Object(patches).to_string());
-        };
+        regeneration::dialog(&values, &mut patches, &old, &design, body);
         if is_mesh_body(body) {
             patches.insert("body".into(), json!({"hint": "In SolidCraft, use Reduce Mesh for a dense mesh, or Convert Mesh with Repair when available. Select the resulting body here."}));
         }
@@ -275,47 +279,99 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                     effective_values[key] = spacing.clone();
                 }
             }
-            let hint = interlock::dialog_checks(&effective_values, body, [min, max], thickness)
+            let hint = (design["deferred"] != true).then(||interlock::dialog_checks(&effective_values, body, [min, max], thickness)).flatten()
                 .unwrap_or_else(|| "Live section checks are unavailable at these settings. Run checks the cut solids and keeps the model for review.".into());
             patches.insert(
                 "assembly_interlock_status".into(),
                 json!({"enabled": false, "hint": hint}),
             );
         }
-        if values["accept_interlock_errors"] == true {
-            let mut effective = values.clone();
-            for (key, patch) in &patches {
+        if let Some(loaded) = loaded {
+            for (key, patch) in loaded {
                 if let Some(value) = patch.get("value") {
-                    effective[key] = value.clone();
+                    let field = patches.entry(key).or_insert(json!({}));
+                    field["value"] = value.clone();
+                    if patch["enabled"] == false {
+                        field["enabled"] = json!(false);
+                    }
                 }
             }
-            let revision = job_revision(&design, body, &effective).unwrap_or_default();
-            if revision.is_empty() || check_review(&values, &revision).is_err() {
-                patches.insert(
-                    "accept_interlock_errors".into(),
-                    json!({"visible":second_enabled,"value":false}),
-                );
-                patches.insert(
-                    "review_revision".into(),
-                    json!({"visible":false,"value":""}),
-                );
-            } else {
-                patches.insert(
-                    "review_revision".into(),
-                    json!({"visible":false,"value":revision}),
-                );
-            }
-        } else if values["review_revision"]
-            .as_str()
-            .is_some_and(|id| !id.is_empty())
-        {
-            patches.insert(
-                "review_revision".into(),
-                json!({"visible":false,"value":""}),
-            );
         }
+        let mut effective = values.clone();
+        for (field, patch) in &patches {
+            if let Some(value) = patch.get("value") {
+                effective[field] = value.clone();
+            }
+        }
+        let requested = [
+            "export_assembly",
+            "export_individual",
+            "export_combined",
+            "export_zip",
+            "export_preview_svg",
+            "export_pdf",
+            "export_eps",
+        ]
+        .iter()
+        .any(|k| effective[*k] == true);
+        let revision = job_revision(&design, body, &effective).unwrap_or_default();
+        let summary = if requested && !second_enabled && design["deferred"] != true {
+            interlock::stack_hint(&effective, body, [min, max], thickness)
+        } else {
+            patches
+                .get("assembly_interlock_status")
+                .and_then(|v| v["hint"].as_str())
+                .filter(|_| second_enabled)
+                .map(str::to_owned)
+        };
+        review_controls(
+            &mut patches,
+            &values,
+            &revision,
+            requested,
+            summary.as_deref(),
+        );
         Ok(Value::Object(patches).to_string())
     }
+}
+
+fn review_controls(
+    patches: &mut serde_json::Map<String, Value>,
+    values: &Value,
+    revision: &str,
+    requested: bool,
+    summary: Option<&str>,
+) {
+    let checked = values["acknowledge_warnings"] == true;
+    let previous = values["review_revision"].as_str().unwrap_or_default();
+    let stale = checked
+        && (!requested || revision.is_empty() || (!previous.is_empty() && previous != revision));
+    let stamp = if stale { "expired" } else { revision };
+    patches.insert(
+        "review_revision".into(),
+        json!({"visible":false,"value":stamp}),
+    );
+    let guidance = if stale {
+        "Approval expired. Clear the checkbox, review Messages and tick again."
+    } else if checked {
+        "Advisories accepted for these settings. Critical errors still block files."
+    } else {
+        "Check Preview and Messages. Tick only to accept advisory warnings. Critical errors block files."
+    };
+    let mut hint = guidance.to_string();
+    if let Some(summary) = summary {
+        hint.push(' ');
+        hint.extend(summary.chars().filter(|c| !c.is_control()).take(220));
+    } else {
+        hint.push_str(
+            " See Messages for actual thin sections, unsupported islands and connection warnings.",
+        );
+    }
+    let mut patch = json!({"visible":requested,"enabled":!revision.is_empty(),"hint":hint});
+    if stale {
+        patch["value"] = json!(false);
+    }
+    patches.insert("acknowledge_warnings".into(), patch);
 }
 
 fn update_auto_spacing(
@@ -408,8 +464,8 @@ fn material_thickness(params: &Value) -> Result<f64, PluginError> {
 fn stock_sheet_size(params: &Value) -> Result<(f64, f64), PluginError> {
     match preset(params, "sheet_preset") {
         "Custom" => Ok((
-            positive(params, "sheet_width_mm", 400.0)?.max(400.0),
-            positive(params, "sheet_height_mm", 400.0)?.max(400.0),
+            positive(params, "sheet_width_mm", 400.0)?,
+            positive(params, "sheet_height_mm", 400.0)?,
         )),
         "400 × 400 mm" => Ok((400.0, 400.0)),
         "600 × 400 mm" => Ok((600.0, 400.0)),
@@ -506,8 +562,10 @@ fn job_revision(design: &Value, body: &Value, params: &Value) -> Result<String, 
     let mut settings = params.clone();
     if let Some(fields) = settings.as_object_mut() {
         for key in [
+            "replace_revision",
+            "confirm_replace",
             "review_revision",
-            "accept_interlock_errors",
+            "acknowledge_warnings",
             "assembly_interlock_status",
             "spacing_auto_reference_mm",
             "set2_spacing_auto_reference_mm",
@@ -517,20 +575,6 @@ fn job_revision(design: &Value, body: &Value, params: &Value) -> Result<String, 
     }
     settings.to_string().hash(&mut hash);
     Ok(format!("{revision}-{:016x}", hash.finish()))
-}
-
-fn check_review(params: &Value, revision: &str) -> Result<(), PluginError> {
-    if params["accept_interlock_errors"] == true
-        && params["review_revision"]
-            .as_str()
-            .is_some_and(|id| !id.is_empty() && id != revision)
-    {
-        return Err(invalid(
-            "accept_interlock_errors",
-            "Source or settings changed. Preview again and review the current interlock errors.",
-        ));
-    }
-    Ok(())
 }
 
 fn preview_mode(reply: &Value) -> Result<bool, PluginError> {
@@ -709,6 +753,183 @@ fn order_stack_islands(islands: &mut [SliceIsland]) {
     });
 }
 
+fn export_findings(result: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let mut findings = Vec::new();
+    let mut add =
+        |severity: &str, code: &str, affected: Value, measurement: Value, remedy: &str| {
+            findings.push(
+                json!({"revision":result["job_revision"],"severity":severity,"code":code,
+            "affected":affected,"measurement":measurement,"remedy":remedy}),
+            );
+        };
+    for d in result["slice_diagnostics"].as_array().into_iter().flatten() {
+        let kind = d["kind"].as_str().unwrap_or("invalid");
+        let (severity, remedy) = match kind {
+            "omitted" => ("information", "Restore the slice if unintended."),
+            "thin" => (
+                "warning",
+                "Reduce stock thickness or change the slice angle.",
+            ),
+            "empty" => ("information", "Adjust the plane to intersect the body."),
+            _ => (
+                "critical",
+                "Repair the section or change its angle or spacing before export.",
+            ),
+        };
+        add(
+            severity,
+            kind,
+            json!([format!(
+                "{}-{}",
+                d["set"].as_str().unwrap_or("?"),
+                d["slice"]
+            )]),
+            d.clone(),
+            remedy,
+        );
+    }
+    let joints = &result["interlocking"];
+    if joints["has_errors"] == true && joints.get("unchecked_crossings").is_none() {
+        add(
+            "critical",
+            "parallel_sets",
+            json!(["Slice Direction 2"]),
+            Value::Null,
+            "Change the angle to create crossing slots.",
+        );
+    }
+    if joints["unchecked_crossings"].as_u64().unwrap_or(0) > 0 {
+        add(
+            "critical",
+            "unchecked_crossings",
+            joints["warning_bodies"].clone(),
+            joints["unchecked_crossings"].clone(),
+            "Reduce crossings and verify every cut.",
+        );
+    }
+    for (field, severity, remedy) in [
+        (
+            "unjoined_parts",
+            "critical",
+            "Adjust spacing to give each plate a verified joint.",
+        ),
+        (
+            "disconnected_parts",
+            "critical",
+            "Change the slice positions to connect the assemblies.",
+        ),
+        (
+            "rejected_crossings",
+            "critical",
+            "Adjust spacing or fit to restore the missing slot.",
+        ),
+        (
+            "interferences",
+            "critical",
+            "Resolve overlapping solids by adjusting fit or angles.",
+        ),
+        (
+            "weak_parts",
+            "warning",
+            "Increase remaining stock around the joint.",
+        ),
+        (
+            "unconnected_islands",
+            "warning",
+            "Adjust dowel diameter or slice spacing.",
+        ),
+        (
+            "insufficient_hole_islands",
+            "warning",
+            "Reduce dowel diameter or adjust hole placement.",
+        ),
+        (
+            "unsupported_assembly_islands",
+            "warning",
+            "Change spacing or support these islands during assembly.",
+        ),
+        (
+            "issues",
+            "warning",
+            "Review the insertion path and dry-fit before cutting.",
+        ),
+    ] {
+        let items = match field {
+            "issues" => &result["insertion"][field],
+            _ => result.get(field).unwrap_or(&joints[field]),
+        };
+        if let Some(items) = items.as_array().filter(|v| !v.is_empty()) {
+            let ids = items
+                .iter()
+                .map(|item| {
+                    ["part", "joint_id", "bodies"]
+                        .iter()
+                        .find_map(|k| item.get(*k))
+                        .unwrap_or(item)
+                })
+                .collect::<Vec<_>>();
+            add(severity, field, json!(ids), json!(items), remedy);
+        }
+    }
+    findings
+}
+
+fn review_export(revision: &str, findings: &[Value], params: &Value) -> &'static str {
+    if findings.iter().any(|f| f["severity"] == "critical") {
+        return "blocked";
+    }
+    if !findings.iter().any(|f| f["severity"] == "warning") {
+        return "clear";
+    }
+    if params["acknowledge_warnings"] == true
+        && !revision.is_empty()
+        && params["review_revision"] == revision
+        && findings.iter().all(|f| f["revision"] == revision)
+    {
+        "approved"
+    } else {
+        "review"
+    }
+}
+
+fn transfer_outputs(
+    outputs: &[(String, Vec<u8>)],
+    sheets: &[PackSheet],
+    mut write: impl FnMut(&str, &[u8]) -> Result<(), PluginError>,
+) -> Result<(), PluginError> {
+    for (index, (name, bytes)) in outputs.iter().enumerate() {
+        if let Err(error) = write(name, bytes) {
+            let inventory = |items: &[(String, Vec<u8>)]| {
+                items
+                    .iter()
+                    .map(|(file, _)| {
+                        let sheet = file
+                            .rsplit_once("-sheet-")
+                            .and_then(|(_, tail)| tail.split_once('.'))
+                            .and_then(|(n, _)| n.parse::<usize>().ok());
+                        let parts = sheets
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| sheet.is_none_or(|n| n == i + 1))
+                            .flat_map(|(_, s)| s.placements.iter().map(|p| p.part.label.as_str()))
+                            .collect::<Vec<_>>();
+                        format!("{file} [{}]", parts.join(", "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            return Err(PluginError::Unsupported(format!(
+                "Export incomplete: {}. Completed: {}. Failed or incomplete: {}. Not written: {}. Keep completed files and retry with a fresh prefix.",
+                plugin_error_message(&error),
+                inventory(&outputs[..index]),
+                inventory(&outputs[index..=index]),
+                inventory(&outputs[index + 1..])
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn run_stack(params: &Value) -> Result<String, PluginError> {
     HOST_CALLS.set(0);
     validate_inputs(params)?;
@@ -717,6 +938,21 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         return Err(invalid(
             "repair_limit_mm",
             "maximum repair distance is 0.2 mm",
+        ));
+    }
+    if params["output_action"] == "Cancel" {
+        return Ok(json!({"cancelled":true,"files":[]}).to_string());
+    }
+    if params["split_parts"] == true {
+        return Err(invalid(
+            "split_parts",
+            "Part splitting is unavailable. Resize the stock or use Automatic.",
+        ));
+    }
+    if params["regeneration"] == "Automatic" {
+        return Err(invalid(
+            "regeneration",
+            "Automatic changes require an edit-capable listener. Use Manual.",
         ));
     }
     let preview = preview_mode(&run_json("plugin.preview", json!({}))?)?;
@@ -758,32 +994,31 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             .unwrap_or("slice"),
     );
 
-    let design = run_json(
-        "document.inspect",
-        json!({"bodies": true, "measure": true, "timeline": false}),
-    )?;
-    let bodies = design
-        .get("bodies")
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid("body", "SolidCraft did not return body bounds"))?;
-    let requested_body = params
-        .get("body")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty());
-    let body = select_body(bodies, requested_body)?;
-    let body_name = body
-        .get("name")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid("body", "body has no name"))?;
-    let body_name = body_name.to_string();
+    let design = regeneration::inspect()?;
+    let old = regeneration::previous()?;
+    let body = regeneration::source(&design, params, &old)?;
+    let job = regeneration::Job::begin(params, &old, &design, body, preview)?;
+    let mut body_name = job.source.clone();
     let revision = job_revision(&design, body, params)?;
-    check_review(params, &revision)?;
     bbox(body)?;
     let scale = size_factors(params, body)?;
     let hollowed = params
         .get("hollow_model")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let mut generated_features = Vec::new();
+    if hollowed || scale.is_some() {
+        let name = regeneration::label("SlabLabs working copy".into());
+        let copy = run_json(
+            "solid.move",
+            json!({"copy":true,"bodies":[body_name],"body_name":name,"name":name,"translate":[0,0,0]}),
+        )?;
+        body_name = copy["created_bodies"][0]
+            .as_str()
+            .ok_or_else(|| invalid("body", "Could not isolate a working copy."))?
+            .to_owned();
+        generated_features.push(name);
+    }
     if hollowed {
         if is_mesh_body(body) {
             return Err(invalid(
@@ -802,7 +1037,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                 .get("body")
                 .and_then(Value::as_str)
                 .ok_or_else(|| invalid("open_faces", "a picked face is missing its body"))?;
-            if selected_body != body_name {
+            if selected_body != job.source {
                 return Err(invalid(
                     "open_faces",
                     "pick faces from the body selected for slicing",
@@ -821,22 +1056,25 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             face_points.push(Value::Array(point.clone()));
         }
         let shell_thickness = positive(params, "shell_thickness_mm", 2.0)?;
+        let shell = regeneration::label("SlabLabs working shell".into());
         run_json(
             "solid.shell",
             json!({
                 "faces": face_points,
                 "thickness": shell_thickness,
                 "direction": "inside",
-                "name": "Hollow model"
+                "body":body_name,"name":shell
             }),
         )?;
+        generated_features.push(shell);
     }
     let expected_size = if let Some(factors) = scale {
         let (min, max) = bbox(body)?;
+        let scale_name = regeneration::label("SlabLabs working scale".into());
         let mut scale_params = json!({
             "bodies": [&body_name],
             "origin": bbox_center(min, max),
-            "name": "Scale model to final size"
+            "name": scale_name
         });
         if size_mode(params) == "Uniform" {
             scale_params["factor"] = json!(factors[0]);
@@ -844,6 +1082,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             scale_params["factors"] = json!(factors);
         }
         run_json("solid.scale", scale_params)?;
+        generated_features.push(scale_name);
         Some(std::array::from_fn::<_, 3, _>(|axis| {
             (max[axis] - min[axis]) * factors[axis]
         }))
@@ -918,7 +1157,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         axes1
     };
     let mut sketches = Vec::new();
-    let mut generated_features = Vec::new();
+
     let mut slice_diagnostics = Vec::new();
     let family1 = interlock::Family {
         normal: direction1,
@@ -980,7 +1219,12 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     } else {
         0
     };
-    let capture_layout = (!preview || preview_step > 0) && layout_requested;
+    let capture_layout = (!preview
+        || preview_step > 0
+        || sheet_exports_requested
+        || export_assembly
+        || params["sheet_sizing"] == "Fixed")
+        && layout_requested;
     let capture_profiles = capture_layout || preview || !second_enabled || joint_geometry.is_some();
     let mut set1 = create_slice_set(
         &body_name,
@@ -1067,7 +1311,8 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         );
         result.insert("max_slices".into(), json!(max_slices));
         result.insert("job_revision".into(), json!(revision));
-        result.insert("body".into(), json!(body_name));
+        result.insert("body".into(), json!(job.source));
+        result.insert("regeneration".into(), job.status());
         result.insert(
             "slice_diagnostics".into(),
             json!(slice_diagnostics_json(&slice_diagnostics)),
@@ -1390,6 +1635,62 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         unreachable!()
     };
     run_result.extend(sections([&set1, &set2]));
+    let mut findings = export_findings(&run_result);
+    if (params["profile_action"] == "Apply" && params["profile_kind"] != "stock")
+        || params.get("active_material").is_some()
+        || params.get("active_preset").is_some()
+    {
+        let missing: Vec<_> = ["minimum_wall_mm", "minimum_feature_mm", "minimum_piece_mm"]
+            .into_iter()
+            .filter(|k| params[*k].as_f64().unwrap_or_default() == 0.)
+            .collect();
+        if !missing.is_empty() {
+            findings.push(json!({"revision":revision,"severity":"warning","code":"unverified_material_limits","affected":[params.get("active_material").or_else(||params.get("active_preset")).unwrap_or(&params["profile_name"])],"measurement":missing,"remedy":"Check unspecified material limits against a physical sample before cutting."}));
+        }
+    }
+    let review_status = review_export(&revision, &findings, params);
+    job.require_valid_replacement(review_status)?;
+    if sheet_exports_requested || export_assembly {
+        for finding in findings.iter().filter(|f| f["severity"] != "information") {
+            let detail = &finding["measurement"];
+            let summary = if let Some(detail) = detail["detail"].as_str() {
+                format!("{}: {detail}", finding["affected"])
+            } else {
+                detail.to_string()
+            };
+            let message = format!(
+                "{} ({}): {}. {}",
+                finding["severity"].as_str().unwrap(),
+                finding["code"].as_str().unwrap(),
+                summary,
+                finding["remedy"].as_str().unwrap()
+            );
+            let mut remaining = message.as_str();
+            while !remaining.is_empty() {
+                let mut end = remaining.len().min(960);
+                while !remaining.is_char_boundary(end) {
+                    end -= 1;
+                }
+                checkpoint(false)?;
+                craft::plugin::log::log(craft::plugin::log::Level::Warn, &remaining[..end]);
+                remaining = &remaining[end..];
+            }
+        }
+        let message = match review_status {
+            "review"=>Some("Files withheld. Review Messages, then tick I acknowledge these warnings under Export for the current settings.".to_string()),
+            "blocked"=>Some(
+                "Critical findings block all files. Correct them and preview again.".to_string(),
+            ),
+            _ => None,
+        };
+        if let Some(message) = message {
+            checkpoint(false)?;
+            craft::plugin::log::log(craft::plugin::log::Level::Warn, &message);
+            run_result.insert("export_blocked".into(), json!(message));
+        }
+    }
+    run_result.insert("findings".into(), json!(findings));
+    run_result.insert("export_review".into(), json!({"status":review_status}));
     let add_steps = |result: &mut serde_json::Map<String, Value>, sheets: &[PackSheet]| {
         if !check_paths && preview_step == 0 {
             return;
@@ -1445,6 +1746,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     };
     if preview {
         let mut hidden_bodies = vec![body_name.clone()];
+        if job.source != body_name {
+            hidden_bodies.push(job.source.clone())
+        }
         let assembly = {
             let step = preview_step;
             let parts: Vec<_> = plan
@@ -1495,23 +1799,14 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         }
     }
 
-    let export_blocked = !preview
-        && sheet_exports_requested
-        && interlock_errors
-        && !params["accept_interlock_errors"].as_bool().unwrap_or(false);
-    let export_block_reason = "Sheet files withheld. Resolve the interlock errors or enable Allow export with interlock errors under Assembly.";
-    if export_blocked {
-        checkpoint(false)?;
-        craft::plugin::log::log(craft::plugin::log::Level::Warn, export_block_reason);
-    }
-    run_result.insert("component".into(), json!(OUTPUT_COMPONENT));
+    let export_blocked = matches!(review_status, "blocked" | "review")
+        && (sheet_exports_requested || export_assembly);
+    let export_assembly = export_assembly && !export_blocked;
+    run_result.insert("component".into(), json!(job.output));
     run_result.insert("export_formats".into(), json!({"assembly": export_assembly, "individual": !export_blocked && export_individual, "combined": !export_blocked && export_combined, "zip": !export_blocked && export_zip, "preview_svg": !export_blocked && export_preview_svg, "pdf": !export_blocked && export_pdf, "eps": !export_blocked && export_eps}));
-    if export_blocked {
-        run_result.insert("export_blocked".into(), json!(export_block_reason));
-    }
     if !create_editable_layout && !export_assembly && (!sheet_exports_requested || export_blocked) {
         add_steps(&mut run_result, &[]);
-        finish_slices(generated_features, sketches)?;
+        let output_id = finish_slices(generated_features, sketches, &job.output)?;
         run_result.extend([
             ("sections_written".into(), json!(0)),
             ("sheets".into(), json!(0)),
@@ -1519,12 +1814,21 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             ("output".into(), json!("slice model only")),
         ]);
         hide_source(&body_name)?;
+        if job.source != body_name {
+            hide_source(&job.source)?;
+        }
+        job.commit(output_id, None)?;
         return Ok(Value::Object(run_result).to_string());
     }
 
     let (requested_sheet_width, requested_sheet_height) = stock_sheet_size(params)?;
     let margin = nonnegative(params, "sheet_margin_mm", 5.0)?;
-    let part_spacing = nonnegative(params, "part_spacing_mm", 1.0)?;
+    let part_spacing = nonnegative(params, "part_spacing_mm", 1.0)?.max(nonnegative(
+        params,
+        "minimum_clearance_mm",
+        0.,
+    )?);
+    let rotation = params["material_rotation"] != false && params["stock_rotation"] != false;
     let usable_width = requested_sheet_width - 2.0 * margin;
     let usable_height = requested_sheet_height - 2.0 * margin;
     if usable_width <= 0.0 || usable_height <= 0.0 {
@@ -1535,7 +1839,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     }
 
     let mut parts = Vec::new();
-    let mut skipped = 0usize;
+
     let mut recovered_parts = Vec::new();
     for (set_slices, set_index) in [(&set1, 'A'), (&set2, 'B')] {
         for (slice_index, slice) in set_slices.iter().enumerate() {
@@ -1546,8 +1850,13 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                 )));
             }
             if slice.islands.is_empty() {
-                skipped += 1;
-                continue;
+                return Err(invalid(
+                    "section",
+                    format!(
+                        "Missing {set_index}-{}. Repair the profile or adjust spacing.",
+                        slice.slice_number
+                    ),
+                ));
             }
             // A fitted curve can extend beyond the trimmed region. Recover the
             // whole slice because host bodies need not follow sketch region order.
@@ -1589,8 +1898,10 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                 part.slice = slice.slice_number;
                 part.label = slice_part_label(set_index, slice, island_index);
                 if part.entities.is_empty() {
-                    skipped += 1;
-                    continue;
+                    return Err(invalid(
+                        "section",
+                        format!("Empty cut path for {}. Repair the outline.", part.label),
+                    ));
                 }
                 if connect_slices && set_index == 'A' {
                     for plan in &dowel_placement.plans {
@@ -1628,19 +1939,39 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             "no non-empty section profiles were found".into(),
         ));
     }
-    // Keep at least one full slice on a sheet in its authored orientation,
-    // with the requested edge margin on both sides.
-    let min_slice_width = parts.iter().map(part_width).fold(0.0_f64, f64::max) + 2.0 * margin;
-    let min_slice_height = parts.iter().map(part_height).fold(0.0_f64, f64::max) + 2.0 * margin;
-    let sheet_width = requested_sheet_width.max(min_slice_width).max(400.0);
-    let sheet_height = requested_sheet_height.max(min_slice_height).max(400.0);
+    let (sheet_width, sheet_height) = fit_stock(
+        params,
+        &parts,
+        (requested_sheet_width, requested_sheet_height),
+        margin,
+        rotation,
+    )?;
+    run_result.insert(
+        "sheet_sizing".into(),
+        params
+            .get("sheet_sizing")
+            .cloned()
+            .unwrap_or(json!("Automatic")),
+    );
+    run_result.insert(
+        "requested_sheet_size_mm".into(),
+        json!([requested_sheet_width, requested_sheet_height]),
+    );
+    run_result.insert("sheet_size_mm".into(), json!([sheet_width, sheet_height]));
     let usable_width = sheet_width - 2.0 * margin;
     let usable_height = sheet_height - 2.0 * margin;
     let nesting_method = params
         .get("nesting_method")
         .and_then(Value::as_str)
         .unwrap_or("rectangles");
-    let mut sheets = pack_parts(parts, usable_width, usable_height, margin, part_spacing)?;
+    let mut sheets = pack_parts(
+        parts,
+        usable_width,
+        usable_height,
+        margin,
+        part_spacing,
+        rotation,
+    )?;
     let rectangle_sheet_count = sheets.len();
     let nesting_fallback = match nesting_method {
         "rectangles" => None,
@@ -1650,6 +1981,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             usable_height,
             margin,
             part_spacing,
+            rotation,
         ),
         _ => return Err(invalid("nesting_method", "unknown nesting method")),
     };
@@ -1750,7 +2082,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             );
         }
     }
-    finish_slices(generated_features, sketches)?;
+    let output_id = finish_slices(generated_features, sketches, &job.output)?;
     let nested_layout = if create_editable_layout {
         Some(create_nested_sheet_layout(
             &layout,
@@ -1764,30 +2096,20 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         None
     };
     hide_source(&body_name)?;
-    check_budget(HOST_CALLS.get().saturating_add(outputs.len() * 2), false)?;
-    for (index, (name, bytes)) in outputs.iter().enumerate() {
-        let result =
-            checkpoint(true).and_then(|_| files::write_file("exports", name, bytes.as_slice()));
-        if let Err(error) = result {
-            if index == 0 {
-                return Err(error);
-            }
-            return Err(PluginError::Unsupported(format!(
-                "{}. Export interrupted after {index} writes. Check these outstanding files: {}",
-                plugin_error_message(&error),
-                outputs[index..]
-                    .iter()
-                    .map(|(name, _)| name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
+    if job.source != body_name {
+        hide_source(&job.source)?;
     }
+    job.commit(output_id, nested_layout.as_ref())?;
+    check_budget(HOST_CALLS.get().saturating_add(outputs.len() * 2), false)?;
+    transfer_outputs(&outputs, &sheets, |name, bytes| {
+        checkpoint(true)?;
+        files::write_file("exports", name, bytes)
+    })?;
     let Value::Object(export_result) = json!({
-        "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height],
+        "sections_written": parts_count(&sheets), "sheets": sheets.len(),
         "nested_layout": nested_layout,
         "recovered_sheet_parts": recovered_parts,
-        "sheet_margin_mm": margin, "part_spacing_mm": part_spacing,
+        "sheet_margin_mm": margin, "part_spacing_mm": part_spacing, "rotation_allowed":rotation,
         "nesting_method": nesting_method,
         "nesting_fallback": nesting_fallback,
         "nesting_rectangular_parts": rectangular_parts,
@@ -1804,7 +2126,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                 "percent": utilization_percent(*area, stock_area)
             })).collect::<Vec<_>>(),
         },
-        "empty_sections_skipped": slice_diagnostics.iter().filter(|d| d.kind == "empty").count() + skipped, "files": outputs.iter().map(|(name,_)| name).collect::<Vec<_>>(),
+        "empty_sections_skipped": slice_diagnostics.iter().filter(|d| d.kind == "empty").count(), "files": outputs.iter().map(|(name,_)| name).collect::<Vec<_>>(),
         "output": "independent cross-section slices nested on user-sized stock sheets"
     }) else {
         unreachable!()
@@ -1838,11 +2160,9 @@ fn hide_source(body: &str) -> Result<(), PluginError> {
 fn finish_slices(
     generated_features: Vec<String>,
     sketches: Vec<String>,
-) -> Result<(), PluginError> {
-    let component = run_json(
-        "component.create",
-        json!({"name":OUTPUT_COMPONENT,"activate":false}),
-    )?;
+    output: &str,
+) -> Result<u64, PluginError> {
+    let component = run_json("component.create", json!({"name":output,"activate":false}))?;
     let mut features = generated_features;
     features.extend(sketches.iter().cloned());
     if !features.is_empty() {
@@ -1851,7 +2171,9 @@ fn finish_slices(
             json!({"features":features,"component":component["component"]}),
         )?;
     }
-    Ok(())
+    component["component"]
+        .as_u64()
+        .ok_or_else(|| invalid("output_action", "Missing slice component identity."))
 }
 
 const INTERLOCK_WARNING_APPEARANCE: &str = "Interlock warning";
@@ -2647,7 +2969,7 @@ fn create_slice_set(
             });
             continue;
         }
-        let name = format!("Stack Set {set} Slice {:03}", i + 1);
+        let name = regeneration::label(format!("Stack Set {set} Slice {:03}", i + 1));
         if let Some(existing) =
             reusable.and_then(|slices| slices.iter().find(|slice| slice.offset_mm == *offset))
         {
@@ -2754,7 +3076,7 @@ fn create_slice_set(
                 set: set_label,
                 slice_number,
                 offset_mm: *offset,
-                kind: "empty",
+                kind: "missing_profile",
                 detail: "The section plane produced no closed profile; slice skipped.".into(),
             }),
             Err(error) if is_invalid_section_error(&error) => diagnostics.push(SliceDiagnostic {
@@ -4129,7 +4451,7 @@ fn cut_dowel_holes(
         let start = axis_low - 1.0;
         let end = axis_high + 1.0;
         let origin = [normal[0] * start, normal[1] * start, normal[2] * start];
-        let name = format!("Dowel Hole {:03}", n + 1);
+        let name = regeneration::label(format!("Dowel Hole {:03}", n + 1));
         run_json(
             "sketch.create",
             json!({"plane":{"origin":origin,"x_dir":axes.0,"y_dir":axes.1},"name":name}),
@@ -4148,7 +4470,7 @@ fn cut_dowel_holes(
             .flat_map(|i| islands[*i].names.clone())
             .filter(|name| seen.insert(name.clone()))
             .collect();
-        let cut_name = format!("Dowel Hole Cut {:03}", n + 1);
+        let cut_name = regeneration::label(format!("Dowel Hole Cut {:03}", n + 1));
         if let Err(error) = run_json(
             "solid.extrude",
             json!({"sketch":name,"profiles":"all","distance":end-start,"direction":"positive","operation":"cut","targets":targets,"name":cut_name}),
@@ -4164,12 +4486,71 @@ fn cut_dowel_holes(
     Ok(())
 }
 
+fn fits_stock(w: f64, h: f64, width: f64, height: f64, rotation: bool) -> bool {
+    let fits = |x: f64, y: f64| x <= width + 1e-9 && y <= height + 1e-9;
+    fits(w, h) || (rotation && fits(h, w))
+}
+
+fn fit_stock(
+    params: &Value,
+    parts: &[DxfPart],
+    requested: (f64, f64),
+    margin: f64,
+    rotation: bool,
+) -> Result<(f64, f64), PluginError> {
+    let fixed = match params.get("sheet_sizing").and_then(Value::as_str) {
+        None | Some("Automatic") => false,
+        Some("Fixed") => true,
+        _ => return Err(invalid("sheet_sizing", "Choose Automatic or Fixed.")),
+    };
+    let edges = 2. * margin;
+    let (width, height) = (requested.0 - edges, requested.1 - edges);
+    let mut bounds = (0_f64, 0_f64);
+    let mut needs_growth = false;
+    for part in parts {
+        let (w, h) = placement_size(part, false);
+        if !fits_stock(w, h, width, height, rotation) {
+            if fixed {
+                return Err(invalid(
+                    "sheet_sizing",
+                    format!(
+                        "Part {} ({w:.3} × {h:.3} mm) does not fit fixed stock with {width:.3} × {height:.3} mm usable after margins (90° rotation {}). Resize stock or choose Automatic. Part splitting is unavailable.",
+                        part.label,
+                        if rotation { "allowed" } else { "locked" }
+                    ),
+                ));
+            }
+            needs_growth = true;
+        }
+        let (x, y) = if rotation {
+            (w.max(h), w.min(h))
+        } else {
+            (w, h)
+        };
+        bounds.0 = bounds.0.max(x);
+        bounds.1 = bounds.1.max(y);
+    }
+    if !needs_growth {
+        return Ok(requested);
+    }
+    // The longest edge must fit on one axis. Both axes must fit every shorter edge.
+    let grow = |x: f64, y: f64| (requested.0.max(x + edges), requested.1.max(y + edges));
+    let a = grow(bounds.0, bounds.1);
+    let b = grow(bounds.1, bounds.0);
+    Ok(if rotation && b.0 * b.1 < a.0 * a.1 {
+        b
+    } else {
+        a
+    })
+}
+
 fn pack_parts(
     mut parts: Vec<DxfPart>,
     width: f64,
     height: f64,
     margin: f64,
     gap: f64,
+    rotation: bool,
 ) -> Result<Vec<PackSheet>, PluginError> {
     parts.sort_by(|a, b| {
         part_height(b)
@@ -4180,25 +4561,25 @@ fn pack_parts(
     for part in &parts {
         let w = part_width(&part);
         let h = part_height(&part);
-        if (w > width && h > width) || (w > height && h > height) {
+        if !fits_stock(w, h, width, height, rotation) {
             return Err(invalid(
                 "sheet_width_mm",
                 format!(
-                    "slice {} is larger than the usable stock area, even rotated 90 degrees",
+                    "slice {} exceeds usable stock in all allowed orientations",
                     part.slice
                 ),
             ));
         }
         let mut placed = None;
         for sheet in &mut sheets {
-            if let Some(p) = try_place(sheet, part, width, height, margin, gap) {
+            if let Some(p) = try_place(sheet, part, width, height, margin, gap, rotation) {
                 placed = Some(p);
                 break;
             }
         }
         if placed.is_none() {
             let mut sheet = PackSheet::default();
-            placed = try_place(&mut sheet, part, width, height, margin, gap);
+            placed = try_place(&mut sheet, part, width, height, margin, gap, rotation);
             if placed.is_none() {
                 return Err(invalid(
                     "sheet_width_mm",
@@ -4211,7 +4592,8 @@ fn pack_parts(
     }
     if parts.len() <= 256 {
         for groups in [false, true] {
-            if let Some(candidate) = free_pack(&parts, width, height, margin, gap, groups) {
+            if let Some(candidate) = free_pack(&parts, width, height, margin, gap, rotation, groups)
+            {
                 if better_pack(&candidate, &sheets) {
                     sheets = candidate;
                 }
@@ -4253,6 +4635,7 @@ fn free_pack(
     height: f64,
     margin: f64,
     gap: f64,
+    rotation: bool,
     groups: bool,
 ) -> Option<Vec<PackSheet>> {
     let mut sheets = Vec::<PackSheet>::new();
@@ -4264,7 +4647,8 @@ fn free_pack(
         let part = &parts[i];
         let (w, h) = placement_size(part, false);
         let side = w + h + gap;
-        let group = groups
+        let group = rotation
+            && groups
             && side <= width
             && side <= height
             && i + 4 <= parts.len()
@@ -4276,6 +4660,9 @@ fn free_pack(
         for &(sheet, [x, y, right, top]) in &free {
             budget = budget.checked_sub(1)?;
             for rotate in [false, true] {
+                if rotate && !rotation {
+                    continue;
+                }
                 let (u, v) = if group {
                     (side, side)
                 } else {
@@ -4295,7 +4682,7 @@ fn free_pack(
             free.push((index, [0., 0., width + gap, height + gap]));
             if group {
                 (index, 0., 0., side, side, false)
-            } else if w <= width && h <= height {
+            } else if w <= width + 1e-9 && h <= height + 1e-9 {
                 (index, 0., 0., h, w, false)
             } else {
                 (index, 0., 0., w, h, true)
@@ -4359,11 +4746,12 @@ fn try_place(
     height: f64,
     margin: f64,
     gap: f64,
+    rotation: bool,
 ) -> Option<Placement> {
     let usable_w = width;
     let usable_h = height;
     let mut orientations = vec![(false, part_width(part), part_height(part))];
-    if (part_width(part) - part_height(part)).abs() > 1e-9 {
+    if rotation && (part_width(part) - part_height(part)).abs() > 1e-9 {
         orientations.push((true, part_height(part), part_width(part)));
     }
     orientations.sort_by(|a, b| a.2.total_cmp(&b.2));
@@ -4544,6 +4932,7 @@ fn contour_placement(
     height: f64,
     margin: f64,
     gap: f64,
+    rotation: bool,
     budget: &mut usize,
 ) -> Option<Placement> {
     let outline = nesting_outline(part);
@@ -4559,6 +4948,9 @@ fn contour_placement(
         rotate: false,
     };
     for rotate in [false, true] {
+        if rotate && !rotation {
+            continue;
+        }
         candidate.rotate = rotate;
         let (w, h) = placement_size(part, rotate);
         let (available_x, available_y) = (width - w, height - h);
@@ -4610,6 +5002,7 @@ fn compact_sheets(
     height: f64,
     margin: f64,
     gap: f64,
+    rotation: bool,
 ) -> Option<&'static str> {
     let mut budget = 300_000usize;
     // Swapping the two trailing sheets can expose the complementary outline.
@@ -4629,6 +5022,7 @@ fn compact_sheets(
                         height,
                         margin,
                         gap,
+                        rotation,
                         &mut budget,
                     ) else {
                         return false;
@@ -4876,7 +5270,7 @@ fn create_nested_sheet_layout(
             ("Cut", SheetDxfContent::Cut),
             ("Guides", SheetDxfContent::Guides),
         ] {
-            let name = format!("Sheet {number:03} {role}");
+            let name = regeneration::label(format!("Sheet {number:03} {role}"));
             let sketch = run_json(
                 "sketch.create",
                 json!({
@@ -5285,16 +5679,15 @@ mod phase_two_tests {
     use super::*;
 
     #[test]
-    fn revision_tracks_source_settings_and_not_the_checkbox() {
+    fn revision_tracks_source_settings_and_not_the_review_controls() {
         let design = json!({"units":"mm","revision":7});
         let body = json!({"name":"A","bbox":{"min":[0,0,0],"max":[10,20,30]}});
         let settings = json!({"size_x_mm":10,"rotation_x_deg":0});
         let id = job_revision(&design, &body, &settings).unwrap();
         let mut edited = settings.clone();
-        edited["accept_interlock_errors"] = json!(true);
-        edited["review_revision"] = json!(id);
+        edited["review_revision"] = json!("old");
+        edited["acknowledge_warnings"] = json!(true);
         assert_eq!(job_revision(&design, &body, &edited).unwrap(), id);
-        assert!(check_review(&edited, &id).is_ok());
         for (field, value) in [
             ("size_x_mm", json!(20)),
             ("rotation_x_deg", json!(1)),
@@ -5304,7 +5697,7 @@ mod phase_two_tests {
             let mut changed = edited.clone();
             changed[field] = value;
             let next = job_revision(&design, &body, &changed).unwrap();
-            assert!(check_review(&changed, &next).is_err());
+            assert_ne!(id, next);
         }
         let next = job_revision(&json!({"units":"mm","revision":8}), &body, &edited).unwrap();
         assert_ne!(id, next);
@@ -5462,6 +5855,99 @@ mod nesting_tests {
     }
 
     #[test]
+    fn phase7_review_is_bound_to_source_settings_and_findings() {
+        let design = json!({"units":"mm","revision":2});
+        let body = json!({"name":"A"});
+        let mut settings = json!({"material_thickness_mm":3});
+        let id = job_revision(&design, &body, &settings).unwrap();
+        let mut result = json!({"job_revision":id,"slice_diagnostics":[{"kind":"thin","set":"A","slice":1}],
+            "interlocking":null,"insertion":null});
+        let warnings = export_findings(result.as_object().unwrap());
+        let mut patches = serde_json::Map::new();
+        review_controls(&mut patches, &settings, &id, true, Some("Thin A-3"));
+        assert!(
+            patches["acknowledge_warnings"]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("Thin A-3")
+        );
+        settings["review_revision"] = patches["review_revision"]["value"].clone();
+        assert_eq!(review_export(&id, &warnings, &settings), "review");
+        settings["acknowledge_warnings"] = json!(true);
+        assert_eq!(job_revision(&design, &body, &settings).unwrap(), id);
+        assert_eq!(review_export(&id, &warnings, &settings), "approved");
+        assert_eq!(review_export("new", &warnings, &settings), "review");
+        review_controls(&mut patches, &settings, "new", true, None);
+        assert_eq!(patches["acknowledge_warnings"]["value"], false);
+        assert_eq!(patches["review_revision"]["value"], "expired");
+        let mut changed = warnings.clone();
+        changed[0]["revision"] = json!("new");
+        assert_eq!(review_export(&id, &changed, &settings), "review");
+        result["interlocking"] = json!({"rejected_crossings":[{"joint_id":"A-1/B-1"}]});
+        let mixed = export_findings(result.as_object().unwrap());
+        assert_eq!(review_export(&id, &mixed, &settings), "blocked");
+        result["slice_diagnostics"][0]["kind"] = json!("invalid");
+        result["interlocking"] = Value::Null;
+        assert_eq!(
+            review_export(
+                &id,
+                &export_findings(result.as_object().unwrap()),
+                &settings
+            ),
+            "blocked"
+        );
+        assert_eq!(review_export(&id, &[], &settings), "clear");
+    }
+
+    #[test]
+    fn phase7_interruption_lists_exact_file_and_part_inventory() {
+        let sheets: Vec<_> = (1..=2)
+            .map(|i| PackSheet {
+                placements: vec![Placement {
+                    part: triangle(i, [[0.; 2]; 3]),
+                    x: 0.,
+                    y: 0.,
+                    rotate: false,
+                }],
+                ..Default::default()
+            })
+            .collect();
+        let outputs = vec![
+            ("x-sheet-001.dxf".into(), vec![1]),
+            ("x-sheet-002.eps".into(), vec![2]),
+            ("x.zip".into(), vec![3]),
+        ];
+        let mut saved = Vec::new();
+        let error = transfer_outputs(&outputs, &sheets, |_, bytes| {
+            if bytes == [2] {
+                return Err(PluginError::PermissionDenied("denied".into()));
+            }
+            saved.extend_from_slice(bytes);
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(saved, [1]);
+        let text = plugin_error_message(&error);
+        for expected in [
+            "Completed: x-sheet-001.dxf [A-1]",
+            "Failed or incomplete: x-sheet-002.eps [A-2]",
+            "Not written: x.zip [A-1, A-2]",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+        let mut attempts = 0;
+        assert!(
+            transfer_outputs(&outputs, &sheets, |_, _| {
+                attempts += 1;
+                Err(PluginError::Unsupported("cancelled".into()))
+            })
+            .is_err()
+        );
+        assert_eq!(attempts, 1);
+        assert!(transfer_outputs(&outputs, &sheets, |_, _| Ok(())).is_ok());
+    }
+
+    #[test]
     fn assembly_guide_maps_slots_and_rotated_parts() {
         let make_slice = |name: &str, sign: f64| {
             let mut part = triangle(1, [[0.0; 2]; 3]);
@@ -5612,7 +6098,7 @@ mod nesting_tests {
                 p
             })
             .collect();
-        let sheets = free_pack(&parts, 390., 390., 5., 1.5, false).unwrap();
+        let sheets = free_pack(&parts, 390., 390., 5., 1.5, true, false).unwrap();
         let mut ids = std::collections::BTreeSet::new();
         for sheet in &sheets {
             for (i, p) in sheet.placements.iter().enumerate() {
@@ -5633,6 +6119,69 @@ mod nesting_tests {
         assert_eq!(ids.len(), parts.len());
     }
 
+    fn stock_part(id: usize, w: f64, h: f64) -> DxfPart {
+        let mut p = triangle(id, [[0., 0.], [w, 0.], [0., h]]);
+        p.max_x = w;
+        p.max_y = h;
+        p
+    }
+
+    #[test]
+    fn stock_fit_checks_both_axes_and_margins() {
+        let part = stock_part(1, 100., 60.);
+        let parts = std::slice::from_ref(&part);
+        let fixed = json!({"sheet_sizing":"Fixed","acknowledge_warnings":true});
+        assert!(fit_stock(&fixed, parts, (80., 80.), 5., true).is_err());
+        assert!(fit_stock(&fixed, parts, (70., 110.), 5., false).is_err());
+        assert_eq!(
+            fit_stock(&fixed, parts, (70., 110.), 5., true).unwrap(),
+            (70., 110.)
+        );
+        assert!(fit_stock(&fixed, parts, (70., 109.99), 5., true).is_err());
+        assert_eq!(
+            fit_stock(&json!({}), parts, (80., 80.), 5., true).unwrap(),
+            (110., 80.)
+        );
+        assert_eq!(
+            fit_stock(&json!({}), parts, (70., 110.), 5., true).unwrap(),
+            (70., 110.)
+        );
+        assert!(pack_parts(vec![part.clone()], 80., 80., 0., 1., true).is_err());
+        assert!(pack_parts(vec![part], 60., 100., 5., 1., false).is_err());
+    }
+
+    #[test]
+    fn stock_competing_extents_fit_every_placement() {
+        let parts = vec![stock_part(1, 150., 20.), stock_part(2, 80., 120.)];
+        for (rotation, expected) in [(false, (160., 130.)), (true, (160., 90.))] {
+            let size = fit_stock(&json!({}), &parts, (80., 80.), 5., rotation).unwrap();
+            assert_eq!(size, expected);
+            let sheets =
+                pack_parts(parts.clone(), size.0 - 10., size.1 - 10., 5., 1., rotation).unwrap();
+            assert_eq!(parts_count(&sheets), 2);
+            for p in sheets.iter().flat_map(|s| &s.placements) {
+                let (w, h) = placement_size(&p.part, p.rotate);
+                assert!(p.x >= 5. && p.y >= 5. && p.x + w <= size.0 - 5. && p.y + h <= size.1 - 5.);
+                assert!(rotation || !p.rotate);
+            }
+        }
+    }
+
+    #[test]
+    fn profiles_rotation_lock_survives_both_nesting_methods() {
+        let parts = (1..=20)
+            .map(|i| {
+                let mut p = triangle(i, [[0., 0.], [100., 0.], [0., 80.]]);
+                p.max_y = 80.;
+                p
+            })
+            .collect();
+        let mut sheets = pack_parts(parts, 390., 390., 5., 2., false).unwrap();
+        assert!(sheets.iter().flat_map(|s| &s.placements).all(|p| !p.rotate));
+        compact_sheets(&mut sheets, 390., 390., 5., 2., false);
+        assert!(sheets.iter().flat_map(|s| &s.placements).all(|p| !p.rotate));
+    }
+
     #[test]
     fn box_stock_reclaims_the_mixed_row_gaps() {
         let parts = (1..=20)
@@ -5642,7 +6191,7 @@ mod nesting_tests {
                 part
             })
             .collect();
-        let sheets = pack_parts(parts, 390., 390., 5., 1.).unwrap();
+        let sheets = pack_parts(parts, 390., 390., 5., 1., true).unwrap();
         assert_eq!(sheets.len(), 2);
         assert_eq!(sheets[0].placements.len(), 16);
         assert_eq!(parts_count(&sheets), 20);
@@ -5723,10 +6272,10 @@ mod nesting_tests {
                 part
             })
             .collect();
-        let mut sheets = pack_parts(parts, 390., 390., 5., 1.).unwrap();
+        let mut sheets = pack_parts(parts, 390., 390., 5., 1., true).unwrap();
         assert_eq!(sheets.len(), 4);
         assert_eq!(
-            compact_sheets(&mut sheets, 390., 390., 5., 1.),
+            compact_sheets(&mut sheets, 390., 390., 5., 1., true),
             Some("no_clear_placement")
         );
         assert_eq!(sheets.len(), 2);
@@ -5762,9 +6311,9 @@ mod nesting_tests {
             triangle(2, [[100.0, 100.0], [100.0, 0.0], [0.0, 100.0]]),
         ];
         for (size, expected_sheets) in [(110.0, 1), (100.0, 2)] {
-            let mut sheets = pack_parts(parts.clone(), size, size, 5.0, 1.0).unwrap();
+            let mut sheets = pack_parts(parts.clone(), size, size, 5.0, 1.0, true).unwrap();
             assert_eq!(sheets.len(), 2);
-            let fallback = compact_sheets(&mut sheets, size, size, 5.0, 1.0);
+            let fallback = compact_sheets(&mut sheets, size, size, 5.0, 1.0, true);
             assert_eq!(fallback.is_some(), expected_sheets == 2);
             assert_eq!(sheets.len(), expected_sheets);
             assert_eq!(parts_count(&sheets), 2);

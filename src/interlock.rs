@@ -638,7 +638,6 @@ pub(super) fn dialog_checks(
     [min, max]: [[f64; 3]; 2],
     thickness: f64,
 ) -> Option<String> {
-    let source = body["name"].as_str()?;
     let directions = [
         slice_direction(params).ok()?,
         slice_direction_2(params).ok()?,
@@ -698,29 +697,7 @@ pub(super) fn dialog_checks(
     if a * b > 180 {
         return None;
     }
-    let raw = commands::run(
-        "model.mesh",
-        &json!({"body":source,"tolerance":0.30}).to_string(),
-    )
-    .ok()?;
-    if raw.len() > 70_000 {
-        return None;
-    }
-    let mesh: Value = serde_json::from_str(&raw).ok()?;
-    if (a + b) * mesh["triangles"].as_array()?.len() > 6_000 {
-        return None;
-    }
-    let components = run_json("component.list", json!({"bodies":true,"compact":false})).ok()?;
-    let (source_min, source_max) = bbox(body).ok()?;
-    let mut mesh = mesh_geometry(&mesh, &components, source_min, source_max).ok()?;
-    if let Some(scale) = size_factors(params, body).ok()? {
-        let center = bbox_center(source_min, source_max);
-        for point in &mut mesh.positions {
-            for axis in 0..3 {
-                point[axis] = center[axis] + (point[axis] - center[axis]) * scale[axis];
-            }
-        }
-    }
+    let mesh = dialog_mesh(params, body, a + b)?;
     let [a, b] = [0, 1].map(|set| {
         offsets[set]
             .iter()
@@ -736,6 +713,11 @@ pub(super) fn dialog_checks(
         return Some("Error: both sets need a usable section.".into());
     }
     let sets = [a.as_slice(), b.as_slice()];
+    // A single section can split into many islands. Reserve dialog fuel for the profile selectors.
+    let [left, right] = sets.map(|set| set.iter().map(|slice| slice.islands.len()).sum::<usize>());
+    if left.saturating_mul(right) > 36 {
+        return None;
+    }
     let profiles = [
         profiles(sets[0], families[0], geometry.line, geometry.across[0]).ok()?,
         profiles(sets[1], families[1], geometry.line, geometry.across[1]).ok()?,
@@ -754,6 +736,97 @@ pub(super) fn dialog_checks(
     let webs = weak_webs(&slots, &profiles, thickness, geometry.kerf);
     summarize_parts(sets, &planned_pairs, webs, &mut report);
     Some(report.dialog_hint())
+}
+
+fn dialog_mesh(params: &Value, body: &Value, count: usize) -> Option<MeshGeometry> {
+    let source = body["name"].as_str()?;
+    let raw = commands::run(
+        "model.mesh",
+        &json!({"body":source,"tolerance":0.30}).to_string(),
+    )
+    .ok()?;
+    if raw.len() > 70_000 {
+        return None;
+    }
+    let mesh: Value = serde_json::from_str(&raw).ok()?;
+    if count * mesh["triangles"].as_array()?.len() > 6_000 {
+        return None;
+    }
+    let components = run_json("component.list", json!({"bodies":true,"compact":false})).ok()?;
+    let (source_min, source_max) = bbox(body).ok()?;
+    let mut mesh = mesh_geometry(&mesh, &components, source_min, source_max).ok()?;
+    if let Some(scale) = size_factors(params, body).ok()? {
+        let center = bbox_center(source_min, source_max);
+        for point in &mut mesh.positions {
+            for axis in 0..3 {
+                point[axis] = center[axis] + (point[axis] - center[axis]) * scale[axis];
+            }
+        }
+    }
+    Some(mesh)
+}
+
+pub(super) fn stack_hint(
+    params: &Value,
+    body: &Value,
+    [min, max]: [[f64; 3]; 2],
+    thickness: f64,
+) -> Option<String> {
+    if params["hollow_model"] == true {
+        return None;
+    }
+    let normal = slice_direction(params).ok()?;
+    let family = Family {
+        normal,
+        axes: plane_axes(normal, number(params, "rotation_z_deg", 90.).ok()?),
+    };
+    let (offsets, _) = slice_positions(
+        params,
+        min,
+        max,
+        normal,
+        "distribution",
+        "spacing_mm",
+        "slice_count",
+        thickness,
+    )
+    .ok()?;
+    let omit = parse_slice_omissions(params, "omit_slices_a", offsets.len()).ok()?;
+    // Bound the extra overlap checks within the dialog hook fuel limit.
+    if offsets.len() > 4 {
+        return None;
+    }
+    let mesh = dialog_mesh(params, body, offsets.len())?;
+    let mut slices = Vec::new();
+    let mut thin = Vec::new();
+    for (index, offset) in offsets.into_iter().enumerate() {
+        if omit.contains(&(index + 1)) {
+            continue;
+        }
+        let mut slice = mesh_check_slice(&mesh, family, 'A', index + 1, offset)?;
+        order_stack_islands(&mut slice.islands);
+        if slice.islands.iter().any(|island| {
+            part_width(&island.profile).min(part_height(&island.profile)) + 1e-6 < thickness
+        }) {
+            thin.push(format!("A-{}", index + 1));
+        }
+        slices.push(slice);
+    }
+    let unsupported = unsupported_assembly_islands(&slices);
+    let mut notes = Vec::new();
+    if !thin.is_empty() {
+        notes.push(format!("Thin sections: {}", thin.join(", ")))
+    }
+    if !unsupported.is_empty() {
+        notes.push(format!(
+            "Possible unsupported islands: {}",
+            unsupported.join(", ")
+        ))
+    }
+    if notes.is_empty() {
+        return None;
+    }
+    Some(format!("Estimate: {}.", notes.join(". ")))
 }
 
 fn mesh_check_slice(
@@ -830,6 +903,16 @@ fn mesh_check_slice(
                     .collect(),
             })
             .collect();
+        let bounds = |axis: usize| {
+            loops[outer]
+                .iter()
+                .map(|p| p[axis])
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(v), hi.max(v))
+                })
+        };
+        let (min_x, max_x) = bounds(0);
+        let (min_y, max_y) = bounds(1);
         let name = format!("{set}-{number}.{}", slice.islands.len() + 1);
         slice.islands.push(SliceIsland {
             names: vec![name.clone()],
@@ -837,10 +920,10 @@ fn mesh_check_slice(
                 slice: number,
                 label: name.clone(),
                 entities,
-                min_x: 0.0,
-                min_y: 0.0,
-                max_x: 0.0,
-                max_y: 0.0,
+                min_x,
+                min_y,
+                max_x,
+                max_y,
             },
         });
         slice.body_names.push(name);
@@ -907,11 +990,11 @@ pub(super) fn cut_slots(
                         "Joint {id} has no cut target in set {label}."
                     )));
                 }
-                let name = format!(
+                let name = regeneration::label(format!(
                     "Interlock {label}-{} Slot {}",
                     slice.slice_number,
                     index + 1
-                );
+                ));
                 let profile = format!("{name} Profile");
                 run_json(
                     "sketch.create",
@@ -1258,7 +1341,10 @@ pub(super) fn capture_cut_profiles(
 ) -> Result<(), PluginError> {
     let mut islands = Vec::new();
     for body in &slice.body_names {
-        let sketch = format!("Interlock {label}-{} Export Section", slice.slice_number);
+        let sketch = regeneration::label(format!(
+            "Interlock {label}-{} Export Section",
+            slice.slice_number
+        ));
         let fitted = read_cut_section(&sketch, family, origin, slice.slice_number, |sketch| {
             run_json("sketch.fit_curves_to_section", json!({"body":body}))?;
             let loose = run_json("sketch.loose_ends", json!({"sketch":sketch}))?;

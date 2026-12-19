@@ -1,9 +1,36 @@
-# SlabLabs 0.6.40
+# SlabLabs 0.6.50
 
-Interim release candidate for SolidCraft. [Install the ZIP](README.md#download-and-install)
+Release candidate for SolidCraft, pending publication. [Installation instructions](README.md#download-and-install) · [How To Manual](HOW_TO.md) · [Test evidence](tests/README.md)
+
+## Changes since 0.6.40
+
+| Workflow | What changed |
+| --- | --- |
+| [Export review](Functionality.md#export-review) | Critical findings block file output. A checkbox acknowledges warnings for the current revision. Changing the job can require a new review. |
+| [Profiles](HOW_TO.md#what-do-you-want-to-save) | Select saved material, stock or a full fabrication preset in Manufacturing. Save and manage records separately from slicing. Import and export JSON through approved folders. |
+| [Regeneration](HOW_TO.md#regenerate-after-a-change) | Generate as new hides the previous verified output and layout. Confirm replacement to discard the tracked pair. The dialog can show stale settings and edited output together. Large designs defer detailed checks to reduce dialog work. |
+| [Sheet sizing](HOW_TO.md#choose-sheet-sizing) | Fixed rejects parts that cannot fit. Automatic checks both rotation permissions before growing either dimension. Custom dimensions can be smaller than 400 mm. |
+
+## Upgrading and testing
+
+Install the [repository ZIP](dist/slablabs.zip) in SolidCraft and confirm the version is **0.6.50**. Changing the ZIP on disk leaves the installed copy unchanged. Under **Preferences → Plugins**, allow at least 5,000 host calls. Review the requested folders and permissions during installation. Older stock records without a sizing mode load as Automatic.
+
+All 40 Rust tests and 77 packaged host cases passed. SolidCraft CLI 0.67.1 validated the package with a 5,000-call ceiling. The maintainer passed the desktop checks for export review, profiles, manual regeneration and sheet sizing across the interim builds.
+
+## Known limits
+
+- A fixed-stock error can appear above the visible fields. Scroll to the top of the dialog if Run stops. The [stock test record](tests/stock-sizing.md) includes the observed behavior.
+- Part splitting and automatic regeneration remain unavailable. Review edits before replacement, especially when sketch entity counts have stayed the same.
+- Software checks do not establish physical joint fit or strength. Test on scrap before production.
+
+---
+
+## SlabLabs 0.6.40
+
+Earlier interim candidate for SolidCraft. [Install the ZIP](README.md#download-and-install)
 from this revision. Review the updated package when SolidCraft prompts.
 
-## What changed
+### What changed
 
 - Select a source by name, check feasible counts and omit numbered layers
   without renumbering the remaining parts.
@@ -15,7 +42,7 @@ from this revision. Review the updated package when SolidCraft prompts.
 - Numbered axis-aligned box previews reuse the first matching profile and
   skip hidden solids. Run still creates the full job.
 
-## Reference results
+### Reference results
 
 Package inspection, Rust formatting and WebAssembly compilation passed.
 All 24 Rust tests and 61 host cases passed with no skips. The packaged ZIP
@@ -43,7 +70,7 @@ Use [the assembly review](tests/follow-assembly-steps.md) to repeat the
 desktop checks. For nesting, run [the box case](tests/box-free-rectangles.json)
 and verify sheet 001 ends at A-16.
 
-## Scope and limits
+### Scope and limits
 
 The maintainer passed stacked, interlocked and blocked-path desktop checks
 on 0.6.39. Physical dry fits, including fixture and dowel interference,

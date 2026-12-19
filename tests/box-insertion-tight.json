@@ -33,16 +33,14 @@
         "interlocking": {
           "has_errors": true
         },
-        "files": [
-          "slice-assembly.html"
-        ]
+        "files": [],
+        "export_review": {
+          "status": "review"
+        }
       }
     },
     "model": {
       "body_count": 3
-    },
-    "files": [
-      "exports/slice-assembly.html"
-    ]
+    }
   }
 }
