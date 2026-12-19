@@ -1,0 +1,29 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "profile_action": "Save and slice",
+    "profile_kind": "material",
+    "profile_name": "Birch",
+    "preferred_joint": "Finger",
+    "material_thickness_mm": 6,
+    "distribution": "count",
+    "slice_count": 3,
+    "create_editable_layout": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "slice_sets": [
+          3,
+          0
+        ],
+        "material_thickness_mm": 6,
+        "files": []
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

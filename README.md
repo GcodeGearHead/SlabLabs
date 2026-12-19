@@ -10,9 +10,18 @@
 
 SlabLabs brings stacked and interlocked slicing from Autodesk 123D Make to SolidCraft. It turns a solid or mesh into flat parts for fabrication.
 
+## How to use SlabLabs
+
+Start with the **[How To Manual](HOW_TO.md)**. It walks through the first run, [where each library field appears](HOW_TO.md#when-library-fields-appear), [saving and transferring profiles](HOW_TO.md#what-do-you-want-to-save), [manual regeneration](HOW_TO.md#regenerate-after-a-change) and [troubleshooting](HOW_TO.md#troubleshooting).
+
 ## Project status
 
-**0.6.40 interim release candidate.** Numbered previews reuse identical sections on supported box stacks. The new free-rectangle layout fits 16 of the reference box parts on the first sheet, up from 15. See the [release notes and measurements](RELEASE_NOTES.md).
+**0.6.50 is ready for review, pending release.** See the [release notes](RELEASE_NOTES.md) for what changed since 0.6.40.
+
+- Choose [Fixed or Automatic sheet sizing](HOW_TO.md#choose-sheet-sizing) under **Manufacturing**. Fixed keeps the dimensions you enter. Automatic tries permitted rotations before enlarging the sheet.
+- Reuse [materials, stock and fabrication presets](Functionality.md#saved-profiles). Save a profile in SolidCraft or export a separate JSON file.
+- [Regenerate manually](HOW_TO.md#regenerate-after-a-change). Generate as new hides the previous verified components. Replacing them requires confirmation.
+- [Review exports](Functionality.md#export-review) before writing files. Critical errors block output. Acknowledgement applies only to the reviewed revision.
 
 Enable **Assembly → Check insertion paths** to check straight paths without exporting a guide. Printable guides include the check automatically. The package requests up to 5,000 host calls per invocation. [Desktop assembly checks](tests/follow-assembly-steps.md) passed on 0.6.39. Physical dry fits remain open.
 
@@ -20,13 +29,13 @@ Enable **Assembly → Check insertion paths** to check straight paths without ex
 
 ## Download and install
 
-SolidCraft 0.55.0 or later is required. The test build passed all 61 host cases on SolidCraft CLI 0.67.0 and all 24 Rust tests.
+The manifest requires SolidCraft 0.55.0 or later. Validation used SolidCraft CLI 0.67.1 with a 5,000 host-call limit. All 77 host cases and 40 Rust tests passed.
 
-Upgrading from the previous plugin? SolidCraft treats `slablabs` as a new plugin ID. Install this ZIP and select the exports folder again.
+**Upgrading an existing installation?** Install the new ZIP in SolidCraft even if you have already updated the repository. Verify that **Manufacturing → Sheet sizing** offers **Automatic** and **Fixed**. A 400 mm minimum tooltip indicates an older build.
 
-1. Download the [SlabLabs 0.6.40 package](dist/slablabs.zip).
-2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and review the requested permissions. The file-command grant creates editable sheet sketches. The `exports` folder grant enables file exports.
-3. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
+1. Download the [SlabLabs 0.6.50 package](dist/slablabs.zip).
+2. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
+3. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and review the requested permissions. The file-command grant creates editable sheet sketches. Select separate folders for read-only `imports` and write-only `exports`. SolidCraft stores explicitly saved profiles in your user settings. Design storage tracks the most recent generated components. Replacement uses component deletion only when confirmed.
 
 ## What it does
 
@@ -39,9 +48,9 @@ Upgrading from the previous plugin? SolidCraft treats `slablabs` as a new plugin
 ## Use the plugin
 
 1. Open **SlabLabs** and choose the body in **Setup**. Set the finished size under **Scaling** if needed.
-2. Set the count or spacing under **Slice Direction 1**. Enable **Slice Direction 2** for interlocking. Choose stock and fit settings under **Manufacturing**.
-3. Under **Assembly**, increase **Assembly preview step** to reveal parts in order. Set it to **0** for the whole model. Select **Printable assembly guide** and click **Run**. Open `<prefix>-assembly.html` in the exports folder to follow the [illustrated checklist](Functionality.md#printable-assembly-guide) or print it to PDF.
-4. Run hides the source body. Toggle its visibility in the Browser to restore it. If a guide step says **Stop**, review the [insertion checks](Functionality.md#insertion-path-checks). Interlock errors withhold sheet files by default. The guide remains available for review.
+2. Set the count or spacing under **Slice Direction 1**. Enable **Slice Direction 2** for interlocking. Choose stock and fit settings under **Manufacturing**. If Run stops, scroll to the top of the dialog to read the error.
+3. Under **Assembly**, increase **Assembly preview step** to reveal parts in order. Set it to **0** for the whole model. Select **Printable assembly guide** and check Messages. If only warnings remain, review them and tick **I acknowledge these warnings** under **Export**. Click **Run**. Open `<prefix>-assembly.html` in the exports folder to follow the [illustrated checklist](Functionality.md#printable-assembly-guide) or print it to PDF.
+4. Run hides the source body. Toggle its visibility in the Browser to restore it. If a guide step says **Stop**, review the [insertion checks](Functionality.md#insertion-path-checks). Critical errors block every file, including the guide.
 5. To edit the generated sheets, expand **Nested Sheet DXF** in the Browser. Edit a **Sheet … Cut** sketch and use **Save As DXF**. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft)
 
 ## Build from source

@@ -1,0 +1,10 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "regeneration": "Automatic"
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

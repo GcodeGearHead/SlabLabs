@@ -1,0 +1,11 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "output_action": "Replace previous",
+    "confirm_replace": true
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "regeneration": {
+          "mode": "Manual",
+          "replaced": false
+        },
+        "slice_sets": [
+          3,
+          0
+        ]
+      }
+    }
+  }
+}

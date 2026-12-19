@@ -1,0 +1,18 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "sheet_width_mm": 400,
+    "sheet_height_mm": 400,
+    "sheet_margin_mm": 5,
+    "sheet_sizing": "Fixed",
+    "rotation_z_deg": 0,
+    "split_parts": true
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "Part splitting"
+  }
+}

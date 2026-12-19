@@ -1,0 +1,27 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "profile_action": "Save",
+    "profile_kind": "material",
+    "profile_name": "Built-in copy",
+    "material_profile": "6 mm",
+    "material_type": "Birch",
+    "kerf_mm": 0,
+    "fit_tolerance_mm": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "kind": "material",
+        "name": "Built-in copy",
+        "version": 2,
+        "payload": {
+          "thicknessMm": 6,
+          "materialType": "Birch",
+          "kerfMm": 0
+        }
+      }
+    }
+  }
+}

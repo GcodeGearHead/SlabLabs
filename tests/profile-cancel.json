@@ -1,0 +1,15 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "profile_action": "Cancel",
+    "export_combined": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "cancelled": true
+      }
+    }
+  }
+}

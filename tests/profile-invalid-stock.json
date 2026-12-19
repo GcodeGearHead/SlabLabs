@@ -1,0 +1,14 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "profile_action": "Save",
+    "profile_kind": "stock",
+    "profile_name": "Invalid",
+    "sheet_margin_mm": 201
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "Margins leave no usable stock"
+  }
+}

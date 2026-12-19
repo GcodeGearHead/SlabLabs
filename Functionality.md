@@ -1,6 +1,91 @@
 # Functionality
 
-This guide covers SlabLabs 0.6.40. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+This guide covers SlabLabs 0.6.50. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+
+## Regeneration and ownership
+
+See the [How To Manual](HOW_TO.md#regenerate-after-a-change) for the controls.
+The dialog checks the last source and settings when reopened or refreshed.
+A blank body name uses the previous source if recorded. Specify a different
+body explicitly to start another job. Scaling and hollowing use a hidden
+working copy in the generated component. Inspect the original in the Browser.
+
+Run records the latest generated component IDs, membership, feature identities
+and comparison data in the design. Earlier or untracked results stay separate.
+**Generate as new** is the default. It hides the previous verified output and layout for the same source while retaining both in the Browser. **Replace previous** requires matching
+ownership and confirmation for the current design revision. Only the last
+tracked slice component and its optional sheet component are eligible.
+Manual changes to their contents can be discarded by confirmed replacement.
+Sketch counts are a change indicator. They cannot detect every edit that
+preserves the same counts. Keep both versions if you are unsure.
+
+A failed replacement rolls back design edits, including ownership metadata.
+External files already transferred have separate recovery rules. SolidCraft
+0.67.1 only accepts read entries for design change notifications. Automatic
+regeneration remains disabled. No listener or polling task runs in the background.
+
+## Saved profiles
+
+### Select and slice
+
+Open **Manufacturing**. Leave **Profile management** at **None (slice normally)**.
+
+- **Material profile** lists saved materials and built-in thicknesses. Saved profiles
+  supply their material category, thickness, kerf, fit, limits and rotation.
+  A built-in thickness sets only thickness.
+- **Stock preset** lists saved stock and built-in sheet sizes. Saved stock supplies
+  dimensions, sizing mode, margins, spacing and rotation. A built-in size changes only dimensions.
+- **Fabrication preset** loads the complete snapshot instead of the two individual
+  selectors. Choose **None (individual settings)** to return to independent choices.
+
+Press **Run** to slice. A selected record supplies the saved values on Preview
+and Run. Choose **Custom material** or **Custom stock** to edit the loaded
+values. Start in a fresh dialog when switching away from manually edited fields.
+
+**Save as** is the library name. **Material category** is an optional description
+inside that record. For example, a profile named 6mm Birch can have the category
+Birch. Only one record is created. A 6 mm sheet does not determine a safe wall
+limit. A stored zero for minimum wall appears as **not set** in the saved material
+summary. Enter a verified limit in custom settings if you have one.
+
+### Manage saved records
+
+1. Open **Profile management**. Set **Library action** to **Save profile only**
+   or **Save profile and slice**. Choose **Record to manage** and enter **Save as**.
+   A built-in size or thickness is copied without changing the built-in.
+   For uncalibrated material, set kerf and fit to zero before saving.
+2. Select **Rename profile**, **Duplicate profile**, **Delete profile** or
+   **Export profile** and select the existing record from **Saved record**.
+   Renaming changes only the name. Deletion requires confirmation.
+3. To update a record, load it in Manufacturing, switch to custom values and
+   edit. Use **Save profile only**, the existing name, **Replace** and confirmation.
+   Use a new name to preserve the original. Undo affects the model. Saved records
+   persist. Repeating **Save profile and slice** with unchanged values reuses the record.
+4. Choose **Export profile** and supply a fresh filename such as
+   `Birch.slablabs-material.json`, `Small.slablabs-stock.json` or
+   `Cat.slablabs-preset.json`. Copy the file from the approved exports folder to
+   the destination's imports folder. Choose **Import profile**, the matching type and
+   filename. On collision choose **Cancel**, **Rename** and a new name, or
+   **Replace** and confirm. Use separate folders. An existing export filename
+   may be overwritten.
+
+Material stores thickness, kerf, signed fit, minimums, joint preference, grain,
+rotation and notes. Stock stores dimensions, sizing mode, margin, clearance and rotation. Older records without a sizing mode load as Automatic.
+The larger clearance wins. Both records must allow rotation. Zero means an
+unspecified optional wall, feature or piece limit. Applying such a material
+requires advisory review before file output. **Preferred joint** offers Automatic, Butt, Finger and Puzzle. Other preserves custom names from earlier versions. Grain and joint preferences are
+metadata for future operations. Set rotation off to lock orientation.
+
+A preset embeds both snapshots plus slice sets, sizing, hollowing, dowels,
+insertion checks and nesting. Only the current unsplit modes are supported.
+Select source bodies and any shell faces again in the target design. File choices,
+paths, permissions and approvals stay local. Transfer files use UTF-8 JSON v2.
+Only combined v1 presets explicitly calibrated as `nominal+fit-kerf` with
+separate stock rotation can migrate. Unknown formats are rejected.
+
+Profiles use SolidCraft per-user storage, shared across projects. The library
+is capped at 65,000 compact JSON bytes and 250 records per type. If storage is unavailable, choose
+**None (slice normally)** and use custom values. Export files are never used as a fallback database.
 
 ## Model setup and scaling
 
@@ -10,16 +95,16 @@ To hollow a solid, enable **Hollow model before slicing**, pick the faces to rem
 
 ## Slice directions and section recovery
 
-**0.6.40 interim build.** Confirm the document is in millimetres. SlabLabs rejects
+Confirm the document is in millimetres. SlabLabs rejects
 unknown units, malformed numeric settings and bounds too far from the origin to resolve
 0.001 mm. The advanced **Maximum profile repair gap** defaults to 0.01 mm, with a range of
 0–0.2 mm. Zero allows only coincident endpoints. A pair must have no competing partner
 within that distance. The log identifies the sketch, touching ends and closed gaps in mm.
 Mesh reconstruction uses a separate, tighter matching threshold for triangle intersections.
 
-The dialog clears interlock approval when the source or relevant settings change.
-For automated calls, pass the previous result's `job_revision` as `review_revision` when
-reusing an approval. A mismatched approval is rejected. An explicit approval without a
+The dialog invalidates warning approval when the source or relevant settings change.
+For automated calls, send `acknowledge_warnings: true` together with the reviewed
+preview's `job_revision` as `review_revision`. A mismatched approval is rejected. An explicit approval without a
 revision remains a one-call decision for compatibility. Revision values are local to the
 current session and build. Preview and failed edits rely on SolidCraft's scratch and
 transaction handling. If file output is interrupted, review any files already written.
@@ -54,6 +139,9 @@ cutting, the operation stops. Adjust spacing, angles or fit before retrying.
 
 ## Preview and assembly
 
+For complex interlocks with more than 36 possible island pairs, the
+lightweight dialog estimate defers joint checks to Preview and Run.
+
 Numbered previews of axis-aligned rectangular boxes can reuse the first
 section within one preview. Only visible layers need solids. The full
 sequence still determines numbering and sheet placement. Hollow, dowelled,
@@ -82,7 +170,7 @@ Each card matches one **Assembly preview step**. Start at 1 and increase by one.
 - **Stacked** — Align the teal outline with the gray previous layer. The guide names overlapping parts and reports gaps between faces. Projected overlap alone does not establish support across a gap.
 - **Interlocked** — Fixture the first family at the listed stations. Orange numbers identify the mating part at each slot root. For example, **1 → B-3** means slot 1 on this diagram takes part B-3. Match all listed slots before sliding the moving part. The angle is measured clockwise from the top of its diagram, with 0° up and 90° right. The guide can start with B when the slot directions require it.
 
-Run hides the original body. Restore its visibility in the Browser if needed. The selected HTML guide is saved even when interlock errors block sheet exports. In that case it is marked **Review only**. The guide uses the opening direction of each confirmed slot.
+Run hides the original body. Restore its visibility in the Browser if needed. The HTML guide follows the same export review as sheet files. The guide uses the opening direction of each confirmed slot.
 
 ### Insertion path checks
 
@@ -90,7 +178,7 @@ Run hides the original body. Restore its visibility in the Browser if needed. Th
 
 Start stacked parts and the first interlocking set on the positive side of their plane normal. Move each part down to its station. For the second set, follow the slide angle printed on its card. The check holds every earlier plate fixed, including non-mating plates. It checks the full straight approach to the seated position, including crossings at oblique angles and other islands in the same layer. Slot checks use the configured stock thickness and laser kerf.
 
-**Stop** means the slide may collide or the geometry did not establish a single direction. Return to the preceding preview step and inspect the named obstacles. Adjust spacing, fit or omitted slices, then regenerate the guide. Unresolved interlocked steps block sheet exports by default. A clear step assumes the preceding steps are already seated. It cannot establish that the entire build is possible if an earlier step failed.
+**Stop** means the slide may collide or the geometry did not establish a single direction. Return to the preceding preview step and inspect the named obstacles. Adjust spacing, fit or omitted slices, then regenerate the guide. Uncertain insertion paths require review. A clear step assumes the preceding steps are already seated. It cannot establish that the entire build is possible if an earlier step failed.
 
 The check uses segmented section outlines and rigid stock. It excludes jigs, dowels, hand clearance, material flex and manufacturing variation. It does not search for a different order or a rotating approach.
 
@@ -98,11 +186,19 @@ The check uses segmented section outlines and rigid stock. It excludes jigs, dow
 
 For two directions, **Assembly → Interlock checks** reports slice IDs with missing joints, separate assemblies, rejected slots, or thin remaining stock when the live section check is available. Thin-stock warnings measure material at the end of a slot or between slots against a target of one sheet thickness. Dense layouts and hollowed models can require Run for the full check.
 
-Run checks the cut solids for interference beyond the kerf and fit allowance, colors affected bodies red, and reports results in SolidCraft’s Messages panel. The sliced model and enabled editable layout remain available for review. Selected sheet files are withheld while unresolved interlock errors remain unless **Allow export with interlock errors** is checked. Weak-stock warnings alone allow export.
+Run checks the cut solids for interference beyond the kerf and fit allowance, colors affected bodies red, and reports results in SolidCraft’s Messages panel. The sliced model and enabled editable layout remain available for review. Critical findings withhold all requested files. Weak stock requires acknowledgement.
+
+### Export review
+
+1. Choose a fresh prefix, the required formats and all geometry settings before previewing. Check SolidCraft Messages. Informational omissions need no approval.
+2. Repair invalid or missing profiles, unverified or missing joints, disconnected assemblies and solid interference. These failures block files even with the checkbox selected.
+3. Under **Export**, review the hint beside **I acknowledge these warnings**. The lightweight check estimates thin sections and unsupported islands on simple stacks of up to four slices. Larger stacks rely on Messages. For interlocked sets it uses the planned joint checks. Inspect Preview and Messages for the full findings, including dowel and insertion warnings. Tick the checkbox only after reviewing the warnings, then Run. Clean jobs need no acknowledgement. The checkbox covers advisories for the current source and settings. The dialog cannot compare the complete Preview and Run warning lists. Run checks critical findings independently.
+4. Changing the source or job settings invalidates approval. If the box stays ticked with an expiry notice, clear it, wait for the refreshed preview and review again. Cancel discards the preview without writing files.
+5. If a transfer stops, check the completed files, the possibly incomplete file and the remaining files against their part IDs. Keep previous files separate and retry the complete set with an unused prefix. The write-only grant cannot check for existing names or undo prior writes.
 
 ## Stock and nesting
 
-Choose a material-thickness profile and stock-sheet preset or enter custom dimensions. Custom stock width and height start at a minimum of 400 mm. If a part exceeds the available area, the sheet grows to fit it plus margins. Part spacing and edge margins apply during packing.
+Choose a material-thickness profile and stock-sheet preset or enter custom dimensions. Custom dimensions default to 400 × 400 mm. Fixed preserves the exact dimensions and rejects any part that cannot fit. Automatic treats both dimensions as minimums. It checks permitted orientations and adds both edge margins, choosing the smaller sheet area when growth is needed. The layout summary reports requested and actual dimensions. Both material and stock must allow a quarter turn. Part splitting is disabled. Part spacing and edge margins apply during packing.
 
 **Rectangles** compares row packing with free-rectangle placements at 0°
 or 90°. It also tries groups of four matching parts with alternate rotations.
@@ -157,6 +253,9 @@ File export options start off and can be selected independently. The filenames u
 DXF uses red `OUTLINE` for exterior cuts, blue `HOLES` for openings and dowel holes, and `GUIDE` for non-cutting labels and annotations. PDF and EPS use red outlines, blue holes, and green part labels. The maintainer verified DXF scale in LightBurn, closed outlines and layers in representative CAD and CAM software, and PDF and EPS import in CAM software. [Roadmap verification](ROADMAP.md)
 
 ## Current limits
+
+- Fixed-stock errors appear at the top of the plugin dialog. Scroll up if Run stops while you are editing the stock fields. Acknowledging export warnings cannot make a part fit.
+- Regeneration is manual. On large designs the live edit check can be deferred. Verify manual changes before confirming replacement.
 
 - Interlock checks cover connectivity, rejected slots, thin remaining stock, and solid interference. Straight insertion checks are optional without a guide. Structural strength verification remains open. Parallel directions generate no slots.
 - Preview stepping is manual. Tool clearance and support under load remain unverified.
