@@ -1,6 +1,6 @@
 # SlabLabs How To Manual
 
-For SlabLabs 0.6.50 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
+For SlabLabs 0.6.52 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
 
 [First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
 
@@ -33,11 +33,15 @@ This example uses a sample called **6mm Birch**. Enter measured values for your 
 
 1. Open **Manufacturing**. Set **Fabrication preset** to **None (individual settings)**. Choose **Custom material**. This reveals the editable thickness and material settings.
 2. Set **Material thickness** to **6**. Enter **Birch** under **Material category (optional)**. The category describes the stock. It never creates another profile.
-3. Enter **Laser kerf** and **Joint fit tolerance**. For an example with measured kerf 0.15 and fit −0.10, a nominal 6 mm perpendicular slot becomes 5.75 mm before cutting. The formula is nominal width plus signed fit minus kerf. Do not compensate twice in CAM. Use your own calibration and check a physical coupon.
+3. Under **Manufacturing**, choose **Kerf compensation**. Select **SlabLabs** for ready-to-cut paths and disable CAM compensation. Select **External** to apply kerf in CAM. Enter the full measured **Laser kerf** and a signed **Joint fit tolerance**. Leave both at zero until calibrated. Positive fit loosens a joint. Negative fit tightens it. For a 6 mm perpendicular slot with −0.10 mm fit, both modes model a 5.90 mm opening. With 0.15 mm kerf, SlabLabs draws a 5.75 mm slot and adds 0.075 mm per outside edge. External draws 5.90 mm and leaves outside edges unchanged. Check the dimensions beside the selector and cut a scrap coupon first.
 4. Set any known manufacturing limits. **Minimum wall** is the smallest remaining web of material you will accept. A 6 mm sheet does not imply a 6 mm minimum wall. Zero for wall, feature or piece means unknown. A named profile shows an unset wall as **not set**. Unverified limits may require acknowledgement before export.
 5. **Minimum clearance** limits how close parts can be on the sheet. Disable **Allow material rotation** for a fixed orientation. Grain direction and preferred joint are recorded preferences. Choosing Finger, Butt or Puzzle does not split a part in this version. Choosing **Other** reveals **Custom joint name**.
 6. Expand **Profile management**. Set **Library action** to **Save profile only**. **Record to manage** and **Save as** now appear. Choose **material** and enter **6mm Birch** in **Save as**. Click **Run**.
 7. Reopen SlabLabs and select **Manufacturing → Material profile → 6mm Birch**. Verify the thickness, category and limits. Leave **Library action** at **None (slice normally)** to slice with this material.
+
+Cut normal to the DXF face. For angled joints, SlabLabs projects the mating edges at both faces onto the sketch and keeps the widest limits before applying fit. Recheck stock margins after changing kerf.
+
+**Upgrading to 0.6.52** — Recreate material, stock and preset entries. Only version 3 transfers are accepted. Previous libraries remain separate. Save the compensation choice with the material or a full preset.
 
 The built-in choices marked **thickness only** set one dimension. Select the named material to load its kerf, fit, rotation, category and limits together. If two similar names appear, compare their settings before renaming or deleting either.
 
@@ -52,9 +56,9 @@ The built-in choices marked **thickness only** set one dimension. Select the nam
 ### Choose sheet sizing
 
 1. Under **Manufacturing**, choose **Stock preset → Custom stock**. Enter the full sheet dimensions and the margin for each edge. A 5 mm margin removes 10 mm from each usable dimension. A built-in size supplies the dimensions. A saved stock or fabrication preset also supplies its sizing mode.
-2. Choose **Sheet sizing → Fixed** for a real sheet or machine bed. If any part cannot fit, SlabLabs stops the layout. **Scroll to the top of the plugin dialog** to see the affected part, usable area and rotation status. The fields may shift down slightly when the message appears. Increase the sheet dimensions, reduce the model size, or switch to Automatic. Accepting export warnings cannot override this check. **Split oversized parts** is disabled in this build.
+2. Choose **Sheet sizing → Fixed** for a real sheet or machine bed. Read the estimate under **Sheet edge margin**. It compares each slice direction’s projected model bounds with usable space. Irregular parts can be smaller. Run checks the actual parts and stops the layout if one cannot fit. Scroll to the top for the exact part ID and suggested stock dimensions. Increase the sheet dimensions, reduce the model size, or switch to Automatic. Accepting export warnings cannot override this check. **Split oversized parts** is disabled in this build.
 3. Choose **Automatic** to treat the entered dimensions as minimums. Both stock and material must allow rotation for a 90° turn. SlabLabs tries allowed orientations before enlarging the sheet. No oversize warning appears. Check the actual dimensions before cutting.
-4. Save the stock or fabrication preset to reuse this choice. Older records load as Automatic. Model-only runs without layout or file output do not need a sheet.
+4. Save the stock or fabrication preset to reuse this choice. Choose the sizing mode explicitly when recreating an older record. Model-only runs without layout or file output do not need a sheet.
 
 For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock fails. Automatic can grow it to 110 × 80 mm. A 70 × 110 mm sheet can fit the same part with a quarter turn.
 
@@ -148,8 +152,8 @@ If the source disappeared, restore it or enter another valid body name and gener
 | Width, thickness or other values are hidden or locked | Clear the complete fabrication preset first. Select Custom stock or Custom material to edit individual values. |
 | Two similar names are listed | They are separate saved records. Compare the category, kerf and limits. Rename a record to distinguish it. |
 | The new name field is missing | Choose Rename profile or Duplicate profile, or set If name exists to Rename when saving or importing. |
-| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.50 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
-| Run stops after changing stock size | Scroll to the top of the plugin dialog. Check the part size against the sheet minus two margins and review both rotation permissions. |
+| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.52 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
+| Run stops after changing stock size | Read the note under Sheet edge margin and scroll up for the exact error. Check the part size against the sheet minus two margins and review both rotation permissions. |
 | No replacement checkbox appears | Select Replace previous. If unavailable, the source or ownership could not be verified. Generate as new. |
 | The plugin refuses to write files | Check Messages, review warnings, permissions and the chosen folder. If a transfer failed midway, review completed and missing files by part and retry with a new prefix. |
 | The plugin reaches its host-call ceiling | Check the 5,000-call preference, reduce slice counts or simplify the source. Try a model-only run. |

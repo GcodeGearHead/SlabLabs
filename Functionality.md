@@ -1,6 +1,6 @@
 # Functionality
 
-This guide covers SlabLabs 0.6.50. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+This guide covers SlabLabs 0.6.52. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
 
 ## Regeneration and ownership
 
@@ -69,8 +69,8 @@ summary. Enter a verified limit in custom settings if you have one.
    **Replace** and confirm. Use separate folders. An existing export filename
    may be overwritten.
 
-Material stores thickness, kerf, signed fit, minimums, joint preference, grain,
-rotation and notes. Stock stores dimensions, sizing mode, margin, clearance and rotation. Older records without a sizing mode load as Automatic.
+Material stores thickness, compensation mode, kerf, signed fit, minimums, joint preference, grain,
+rotation and notes. Stock stores dimensions, sizing mode, margin, clearance and rotation. Stock records require an explicit sizing mode.
 The larger clearance wins. Both records must allow rotation. Zero means an
 unspecified optional wall, feature or piece limit. Applying such a material
 requires advisory review before file output. **Preferred joint** offers Automatic, Butt, Finger and Puzzle. Other preserves custom names from earlier versions. Grain and joint preferences are
@@ -79,9 +79,9 @@ metadata for future operations. Set rotation off to lock orientation.
 A preset embeds both snapshots plus slice sets, sizing, hollowing, dowels,
 insertion checks and nesting. Only the current unsplit modes are supported.
 Select source bodies and any shell faces again in the target design. File choices,
-paths, permissions and approvals stay local. Transfer files use UTF-8 JSON v2.
-Only combined v1 presets explicitly calibrated as `nominal+fit-kerf` with
-separate stock rotation can migrate. Unknown formats are rejected.
+paths, permissions and approvals stay local. Transfer files use UTF-8 JSON v3.
+Recreate earlier entries in the new library. Unsupported transfers are
+rejected before the library changes.
 
 Profiles use SolidCraft per-user storage, shared across projects. The library
 is capped at 65,000 compact JSON bytes and 250 records per type. If storage is unavailable, choose
@@ -135,7 +135,7 @@ cutting, the operation stops. Adjust spacing, angles or fit before retrying.
 
 - **Dowels.** With only one direction active, enable dowel connections in **Setup**. The planner tries to fit two spaced round holes per island and shares indexing locations across neighboring slices where possible. If an island cannot meet those conditions, it remains in the output and is identified in the warnings.
 - **Half-laps.** For each mating island pair, the plugin divides the shared material along the intersection line into equal lengths, excluding holes and gaps. It cuts complementary slots from opposite ends to the split. The planner tests both entry orientations and can choose separate entry sides for disconnected bodies. Slots on one body keep a common entry side. A valid slot needs walls at its end, must leave its island connected, and must preserve stock needed by other joints.
-- **Kerf and fit.** Enter the full cut width as **Laser kerf** and a signed **Joint fit tolerance** under **Manufacturing**. The programmed dowel diameter or slot width is the nominal dimension plus the fit offset minus the kerf. Positive fit loosens the joint and negative fit tightens it. For perpendicular half-laps, the nominal width equals stock thickness. Oblique crossings need wider slots to clear the mating slice across its thickness.
+- **Kerf and fit.** The fitted solid includes the signed fit once. At an oblique crossing, use the widest limits of the original slot and both face projections. **SlabLabs** offsets outside edges outward and internal edges inward by half the full kerf. This includes slots open to the perimeter. **External** keeps the fitted boundaries for CAM. Nesting checks cut paths against stock and spacing. Utilization uses the fitted material area. See [measurements](tests/compensation.md).
 
 ## Preview and assembly
 
@@ -186,7 +186,7 @@ The check uses segmented section outlines and rigid stock. It excludes jigs, dow
 
 For two directions, **Assembly → Interlock checks** reports slice IDs with missing joints, separate assemblies, rejected slots, or thin remaining stock when the live section check is available. Thin-stock warnings measure material at the end of a slot or between slots against a target of one sheet thickness. Dense layouts and hollowed models can require Run for the full check.
 
-Run checks the cut solids for interference beyond the kerf and fit allowance, colors affected bodies red, and reports results in SolidCraft’s Messages panel. The sliced model and enabled editable layout remain available for review. Critical findings withhold all requested files. Weak stock requires acknowledgement.
+Run checks the fitted solids for interference, colors affected bodies red, and reports results in SolidCraft’s Messages panel. The sliced model and enabled editable layout remain available for review. Critical findings withhold all requested files. Weak stock requires acknowledgement.
 
 ### Export review
 
@@ -254,7 +254,7 @@ DXF uses red `OUTLINE` for exterior cuts, blue `HOLES` for openings and dowel ho
 
 ## Current limits
 
-- Fixed-stock errors appear at the top of the plugin dialog. Scroll up if Run stops while you are editing the stock fields. Acknowledging export warnings cannot make a part fit.
+- Fixed stock shows an estimate beneath Sheet edge margin. It uses projected model bounds and can overestimate a particular slice. The exact Run error still appears at the top of the dialog. Acknowledging export warnings cannot make a part fit.
 - Regeneration is manual. On large designs the live edit check can be deferred. Verify manual changes before confirming replacement.
 
 - Interlock checks cover connectivity, rejected slots, thin remaining stock, and solid interference. Straight insertion checks are optional without a guide. Structural strength verification remains open. Parallel directions generate no slots.

@@ -2,7 +2,15 @@
 
 SlabLabs 0.6.50, SolidCraft CLI 0.67.1, millimetres. Use the packaged test folder with a 5,000 host-call limit. Run the Rust tests with `cargo test --offline --lib stock`. The maintainer passed all three desktop checks on 0.6.50.
 
-## Desktop results
+## 0.6.51 inline stock feedback
+
+Use the box setup below. With the top of the dialog out of view, look directly below **Sheet edge margin**. Select Fixed, 80 × 80 mm, 5 mm margins. Expect a warning for set A showing 100 × 60 mm estimated, 70 × 70 mm usable and a 110 × 70 mm sheet suggestion. Run must reject A-1 and write no file. At 70 × 110 mm with both rotation permissions enabled the estimate should fit. Disable either permission to restore the warning. Automatic should remove the hint. Check a margin of 40 mm on 80 mm stock separately.
+
+The isolated dialog probe on SolidCraft CLI 0.67.1 returned the 100 × 60, 70 × 70 and 110 × 70 mm comparison for Fixed. The hint cleared for Automatic and reported an estimated fit for 70 × 110. Either rotation lock restored the warning. The five updates used at most 1.13 million fuel in the probe. The packaged fixed case independently required the exact sheet suggestion in the rejection.
+
+The hint uses a scaled bounding box, so irregular sections can be smaller. Only the exact geometry check decides whether a part fits. Desktop A–C passed in an isolated SolidCraft 0.68.0 session with 0.6.51. The warning wrapped to four lines below the margin field with the top offscreen. Run rejected A-1. Automatic cleared the warning after refresh. A 70 × 110 mm sheet fit with both rotations allowed. Each lock restored the warning and enabling both cleared it.
+
+## Desktop results on 0.6.50
 
 | Check | Result |
 | --- | --- |
@@ -33,4 +41,4 @@ The first four lines of each single-part cut sketch were measured independently 
 
 The Rust fixture compares 150 × 20 and 80 × 120 bounding boxes on an 80 × 80 minimum sheet. Both axes matter. With 5 mm margins the locked result was 160 × 130. With rotation the result was 160 × 90. Both placements stayed within margins. The sizing rule compares both orientations of the common required envelope by sheet area. Equal areas prefer the longer edge along the width.
 
-The isolated host saved a 70 × 110 fixed stock record and reloaded it over 80 × 80 automatic settings. The result stayed 70 × 110 and locked material rotation blocked the same job. Rust tests also covered fabrication snapshots, absent sizing in older records and migration of calibrated version 1 presets.
+The isolated host saved a 70 × 110 fixed stock record and reloaded it over 80 × 80 automatic settings. The result stayed 70 × 110 and locked material rotation blocked the same job. The 0.6.50 migration tests are historical. The 0.6.52 library requires version 3 and explicit sizing.

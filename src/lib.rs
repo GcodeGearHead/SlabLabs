@@ -297,11 +297,56 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 }
             }
         }
+        if let Some(hint) = stock_hint(&values, min, max) {
+            patches.entry("sheet_margin_mm").or_insert(json!({}))["hint"] = json!(hint);
+        }
         let mut effective = values.clone();
         for (field, patch) in &patches {
             if let Some(value) = patch.get("value") {
                 effective[field] = value.clone();
             }
+        }
+        if let Ok(kerf) = path_kerf(&effective) {
+            let fit = number(&effective, "fit_tolerance_mm", 0.).unwrap_or(0.);
+            let mut hint = if effective["compensation_mode"] == "External" {
+                "Apply kerf in CAM.".to_owned()
+            } else {
+                format!(
+                    "Path offset {:.3} mm per side. Disable CAM kerf.",
+                    kerf / 2.
+                )
+            };
+            let mut opening = None;
+            if second_enabled {
+                if let (Ok(a), Ok(b)) = (slice_direction(&effective), slice_direction_2(&effective))
+                {
+                    let v = cross(a, b);
+                    let sin = dot(v, v).sqrt();
+                    if !parallel_normals(sin) {
+                        opening = Some((
+                            "Slot",
+                            interlock::projected_span(
+                                material_thickness(&effective).unwrap_or(thickness),
+                                dot(a, b),
+                                sin,
+                            ),
+                        ));
+                    }
+                }
+            } else if effective["connect_slices"] == true {
+                opening = Some((
+                    "Bore",
+                    number(&effective, "rod_diameter_mm", 3.).unwrap_or(3.),
+                ));
+            }
+            if let Some((kind, span)) = opening {
+                hint.push_str(&format!(
+                    " {kind} {span:.3} mm, fit {fit:+.3} mm, fitted {:.3} mm, path {:.3} mm.",
+                    span + fit,
+                    span + fit - kerf
+                ));
+            }
+            patches.entry("compensation_mode").or_insert(json!({}))["hint"] = json!(hint);
         }
         let requested = [
             "export_assembly",
@@ -624,6 +669,17 @@ fn precise_mm(x: f64) -> bool {
 
 fn linear_match(a: f64, b: f64) -> bool {
     precise_mm(a) && precise_mm(b) && (a - b).abs() <= LINEAR_MM
+}
+
+use interlock::EPSILON;
+
+fn path_kerf(params: &Value) -> Result<f64, PluginError> {
+    let kerf = nonnegative(params, "kerf_mm", 0.)?;
+    match params.get("compensation_mode").map(Value::as_str) {
+        None | Some(Some("SlabLabs")) => Ok(kerf),
+        Some(Some("External")) => Ok(0.),
+        _ => Err(invalid("compensation_mode", "Choose SlabLabs or External.")),
+    }
 }
 
 fn compensated_width(nominal: f64, fit: f64, kerf: f64) -> f64 {
@@ -972,10 +1028,11 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     } else {
         3.0
     };
-    let kerf = nonnegative(params, "kerf_mm", 0.05)?;
+    let kerf = path_kerf(params)?;
     let fit_tolerance = number(params, "fit_tolerance_mm", 0.0)?;
-    let hole_diameter = compensated_width(rod_diameter, fit_tolerance, kerf);
-    if connect_slices && (!hole_diameter.is_finite() || hole_diameter <= 0.0) {
+    let hole_diameter = rod_diameter + fit_tolerance;
+    let cut_hole = compensated_width(rod_diameter, fit_tolerance, kerf);
+    if connect_slices && (!cut_hole.is_finite() || cut_hole <= EPSILON) {
         return Err(invalid(
             "fit_tolerance_mm",
             "dowel diameter plus fit tolerance minus kerf must be finite and greater than zero",
@@ -1488,7 +1545,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             "weak_parts": report.weak_parts,
             "has_errors": interlock_errors,
             "unchecked_crossings": report.unchecked_crossings,
-            "slot_width_mm": geometry.width,
+            "slot_width_mm": geometry.width-kerf,
+            "projected_width_mm": geometry.width-fit_tolerance,
+            "fitted_width_mm": geometry.width,
             "warning": (!interlock_warning.is_empty()).then_some(&interlock_warning),
         }))
     } else if second_enabled {
@@ -1519,7 +1578,6 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             [family1, family2.unwrap_or(family1)],
             second_enabled,
             thickness,
-            kerf,
         );
         if let Some(issues) = result["issues"].as_array().filter(|v| !v.is_empty()) {
             let first = &issues[0];
@@ -1628,7 +1686,8 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         "directions": [direction1, direction2], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
         "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
         "model_size_mm": model_size,
-        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
+        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "compensation_mode":params["compensation_mode"].as_str().unwrap_or("SlabLabs"),
+        "kerf_mm": nonnegative(params,"kerf_mm",0.)?, "path_kerf_mm":kerf, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(cut_hole), "fitted_dowel_diameter_mm":connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
         "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning),
         "insertion": insertion, "interlocking": interlocking
     }) else {
@@ -1839,6 +1898,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     }
 
     let mut parts = Vec::new();
+    let mut fitted_areas = std::collections::BTreeMap::new();
 
     let mut recovered_parts = Vec::new();
     for (set_slices, set_index) in [(&set1, 'A'), (&set2, 'B')] {
@@ -1914,7 +1974,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                         }
                     }
                 }
+                fitted_areas.insert(part.label.clone(), part_material_area(&part));
                 let label_profile = profile_segments(&part)?;
+                offset_paths(&mut part, kerf)?;
                 let (label_center, label_height) =
                     if let Some(label) = interior_label(&part.label, &label_profile) {
                         label
@@ -2004,7 +2066,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         .iter()
         .map(|sheet| {
             sheet.placements.iter().try_fold(0.0, |area, placement| {
-                Some(area + part_material_area(&placement.part)?)
+                Some(area + (*fitted_areas.get(&placement.part.label)?)?)
             })
         })
         .collect();
@@ -4486,6 +4548,71 @@ fn cut_dowel_holes(
     Ok(())
 }
 
+fn stock_mm(x: f64) -> String {
+    format!("{x:.3}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+fn sheet_advice(w: f64, h: f64, margin: f64, width: f64, height: f64, rotation: bool) -> String {
+    let area = |x: f64, y: f64| (x.max(width) + 2. * margin) * (y.max(height) + 2. * margin);
+    let (w, h) = if rotation && area(h, w) < area(w, h) {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    let required = |x: f64| stock_mm((((x + 2. * margin) - 1e-9) * 1000.).ceil() / 1000.);
+    format!(
+        "Use {} × {} mm stock or larger, scale down the model or choose Automatic. Splitting unavailable.",
+        required(w),
+        required(h)
+    )
+}
+
+fn stock_hint(p: &Value, min: [f64; 3], max: [f64; 3]) -> Option<String> {
+    if p["sheet_sizing"] != "Fixed" {
+        return None;
+    }
+    let (sw, sh) = stock_sheet_size(p).ok()?;
+    let margin = nonnegative(p, "sheet_margin_mm", 5.).ok()?;
+    let (width, height) = (sw - 2. * margin, sh - 2. * margin);
+    if width <= 0. || height <= 0. {
+        return Some("No fit. Margins leave no usable area. Reduce the edge margin or increase stock dimensions.".into());
+    }
+    let rotation = p["material_rotation"] != false && p["stock_rotation"] != false;
+    let status = if rotation { "allowed" } else { "locked" };
+    for set in ['A', 'B'] {
+        let (normal, z) = match set {
+            'A' => (slice_direction(p).ok()?, "rotation_z_deg"),
+            _ if p["set2_enabled"] == true => (slice_direction_2(p).ok()?, "set2_rotation_z_deg"),
+            _ => break,
+        };
+        let axes = plane_axes(
+            normal,
+            number(p, z, if set == 'A' { 90. } else { 0. }).ok()?,
+        );
+        let (w, h) = projected_box_spans(min, max, axes);
+        let kerf = path_kerf(p).ok()?;
+        let (w, h) = (w + kerf, h + kerf);
+        if !fits_stock(w, h, width, height, rotation) {
+            return Some(format!(
+                "Check fixed stock. Set {set} estimate {} × {} mm exceeds {} × {} mm usable. Rotation {status}. {} Run checks actual parts.",
+                stock_mm(w),
+                stock_mm(h),
+                stock_mm(width),
+                stock_mm(height),
+                sheet_advice(w, h, margin, width, height, rotation)
+            ));
+        }
+    }
+    Some(format!(
+        "Estimated bounds within {} × {} mm usable. Rotation {status}. Run checks actual parts.",
+        stock_mm(width),
+        stock_mm(height)
+    ))
+}
+
 fn fits_stock(w: f64, h: f64, width: f64, height: f64, rotation: bool) -> bool {
     let fits = |x: f64, y: f64| x <= width + 1e-9 && y <= height + 1e-9;
     fits(w, h) || (rotation && fits(h, w))
@@ -4514,9 +4641,10 @@ fn fit_stock(
                 return Err(invalid(
                     "sheet_sizing",
                     format!(
-                        "Part {} ({w:.3} × {h:.3} mm) does not fit fixed stock with {width:.3} × {height:.3} mm usable after margins (90° rotation {}). Resize stock or choose Automatic. Part splitting is unavailable.",
+                        "Part {} ({w:.3} × {h:.3} mm) does not fit fixed stock with {width:.3} × {height:.3} mm usable after margins (90° rotation {}). {}",
                         part.label,
-                        if rotation { "allowed" } else { "locked" }
+                        if rotation { "allowed" } else { "locked" },
+                        sheet_advice(w, h, margin, width, height, rotation)
                     ),
                 ));
             }
@@ -5120,6 +5248,147 @@ fn append_entity(
     }
 }
 
+fn offset_ring(points: &[[f64; 2]], delta: f64) -> Option<Vec<[f64; 2]>> {
+    let n = points.len();
+    if n < 3 {
+        return None;
+    }
+    let [x, y] = points[0];
+    let mut area = 0.;
+    let mut normals = Vec::with_capacity(n);
+    for i in 0..n {
+        let [ax, ay] = points[i];
+        let [bx, by] = points[(i + 1) % n];
+        let len = (bx - ax).hypot(by - ay);
+        if len <= EPSILON {
+            return None;
+        }
+        normals.push([(by - ay) / len, (ax - bx) / len]);
+        area += (ax - x) * (by - y) - (ay - y) * (bx - x);
+    }
+    if !area.is_finite() || area.abs() <= EPSILON * EPSILON {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let a = normals[(i + n - 1) % n];
+        let b = normals[i];
+        let denom = 1. + a[0] * b[0] + a[1] * b[1];
+        if denom < 0.02 {
+            return None;
+        }
+        let scale = delta * area.signum() / denom;
+        let [px, py] = points[i];
+        let q = [px + (a[0] + b[0]) * scale, py + (a[1] + b[1]) * scale];
+        if !q.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        out.push(q);
+    }
+    let mut order = (0..n).collect::<Vec<_>>();
+    let edge = |i: usize| (out[i], out[(i + 1) % n]);
+    let left = |i: usize| {
+        let (a, b) = edge(i);
+        a[0].min(b[0])
+    };
+    order.sort_unstable_by(|&i, &j| left(i).total_cmp(&left(j)));
+    for (k, &i) in order.iter().enumerate() {
+        let (a, b) = edge(i);
+        if (b[1] - a[1]) * normals[i][0] - (b[0] - a[0]) * normals[i][1] <= EPSILON {
+            return None;
+        }
+        for &j in &order[k + 1..] {
+            if left(j) > a[0].max(b[0]) + EPSILON {
+                break;
+            }
+            if (i + 1) % n == j || (j + 1) % n == i {
+                continue;
+            }
+            let (c, d) = edge(j);
+            if segments_intersect(a, b, c, d) {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+fn offset_paths(part: &mut DxfPart, kerf: f64) -> Result<(), PluginError> {
+    if kerf == 0. {
+        return Ok(());
+    }
+    let fail = || {
+        invalid(
+            "kerf_mm",
+            format!(
+                "Kerf leaves an invalid or collapsed cut path for {}. Reduce kerf or enlarge the feature.",
+                part.label
+            ),
+        )
+    };
+    let mut paths = Vec::new();
+    for (layer, delta) in [("OUTLINE", kerf / 2.), ("HOLES", -kerf / 2.)] {
+        let entities = || part.entities.iter().filter(|e| e.layer == layer);
+        for circle in entities().filter(|e| e.kind == "CIRCLE") {
+            let mut circle = circle.clone();
+            let radius = &mut circle
+                .pairs
+                .iter_mut()
+                .find(|p| p.0 == 40)
+                .ok_or_else(fail)?
+                .1;
+            let r = radius.parse::<f64>().map_err(|_| fail())? + delta;
+            if !r.is_finite() || r <= EPSILON {
+                return Err(fail());
+            }
+            *radius = r.to_string();
+            paths.push(circle);
+        }
+        let mut edges = boundary_segments(entities().filter(|e| e.kind != "CIRCLE"))?;
+        let same = |a, b| distance2(a, b) <= 1e-10;
+        edges.retain(|e| !same(e.a, e.b));
+        while let Some(edge) = edges.pop() {
+            let mut pts = vec![edge.a];
+            let mut end = edge.b;
+            while !same(end, edge.a) {
+                pts.push(end);
+                let i = edges
+                    .iter()
+                    .position(|e| same(e.a, end) || same(e.b, end))
+                    .ok_or_else(fail)?;
+                let e = edges.swap_remove(i);
+                end = if same(e.a, end) { e.b } else { e.a };
+            }
+            let ring = offset_ring(&pts, delta).ok_or_else(fail)?;
+            let mut pairs = vec![(90, ring.len().to_string()), (70, "1".into())];
+            for [x, y] in ring {
+                pairs.push((10, x.to_string()));
+                pairs.push((20, y.to_string()));
+            }
+            paths.push(DxfEntity {
+                kind: "LWPOLYLINE".into(),
+                layer: layer.into(),
+                pairs,
+            });
+        }
+    }
+    let mut bounds = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for entity in &paths {
+        include_entity_bounds(entity, &mut bounds)?;
+    }
+    if !bounds.0.is_finite() || !paths.iter().any(|e| e.layer == "OUTLINE") {
+        return Err(fail());
+    }
+    part.entities = paths;
+    (part.min_x, part.min_y, part.max_x, part.max_y) = bounds;
+    Ok(())
+}
+
 fn part_material_area(part: &DxfPart) -> Option<f64> {
     let area = |layer| -> Option<f64> {
         let entities = || part.entities.iter().filter(|entity| entity.layer == layer);
@@ -5693,6 +5962,8 @@ mod phase_two_tests {
             ("rotation_x_deg", json!(1)),
             ("set2_enabled", json!(true)),
             ("regeneration", json!("auto")),
+            ("compensation_mode", json!("External")),
+            ("kerf_mm", json!(0.2)),
         ] {
             let mut changed = edited.clone();
             changed[field] = value;
@@ -6005,7 +6276,7 @@ mod nesting_tests {
             axes: plane_axes(normal, 0.),
         });
         assert_eq!(
-            assembly::validate(&mut parts, families, true, 3., 0.)["clear"],
+            assembly::validate(&mut parts, families, true, 3.)["clear"],
             true
         );
         let sheets = [sheet];
@@ -6028,7 +6299,7 @@ mod nesting_tests {
         }
         let reverse = [("A-1".into(), "B-1".into(), [0., 0., 1.], [[0.; 2]; 2])];
         let mut parts = assembly::plan([&a, &b], &reverse, true);
-        let check = assembly::validate(&mut parts, families, true, 3., 0.);
+        let check = assembly::validate(&mut parts, families, true, 3.);
         assert_eq!(check["issues"][0]["obstacles"], json!(["A-1"]));
         let blocked = assembly::step_map(&parts, &[], families);
         assert_eq!(blocked[1]["status"], "review");
@@ -6124,6 +6395,85 @@ mod nesting_tests {
         p.max_x = w;
         p.max_y = h;
         p
+    }
+
+    #[test]
+    fn compensation_keeps_fit_and_projects_both_faces() {
+        assert_eq!(
+            path_kerf(&json!({"compensation_mode":"External","kerf_mm":0.2})).unwrap(),
+            0.
+        );
+        assert_eq!(path_kerf(&json!({"kerf_mm":0.2})).unwrap(), 0.2);
+        assert!(path_kerf(&json!({"compensation_mode":"Legacy"})).is_err());
+        assert!(
+            (interlock::projected_span(3., 0.5, 60_f64.to_radians().sin()) - 5.196152423).abs()
+                < 1e-8
+        );
+        assert_eq!(interlock::projected_span(3., 0., 1.), 3.);
+    }
+
+    #[test]
+    fn compensation_moves_opposite_boundaries_and_blocks_collapse() {
+        let v = vec![[0., 0.], [100., 0.], [100., 60.], [0., 60.]];
+        let out = offset_ring(&v, 0.1).unwrap();
+        assert_eq!(out[0], [-0.1, -0.1]);
+        assert_eq!(out[2], [100.1, 60.1]);
+        let rev = v.iter().rev().copied().collect::<Vec<_>>();
+        assert_eq!(offset_ring(&rev, -0.1).unwrap()[3], [0.1, 0.1]);
+        assert!(offset_ring(&v, -30.).is_none());
+        let mut part = stock_part(1, 100., 60.);
+        let mut stock = part.clone();
+        let fixed = json!({"sheet_sizing":"Fixed"});
+        assert!(fit_stock(&fixed, std::slice::from_ref(&stock), (110., 70.), 5., false).is_ok());
+        stock.entities = vec![DxfEntity {
+            kind: "LWPOLYLINE".into(),
+            layer: "OUTLINE".into(),
+            pairs: std::iter::once((70, "1".into()))
+                .chain(
+                    v.iter()
+                        .flat_map(|q| [(10, q[0].to_string()), (20, q[1].to_string())]),
+                )
+                .collect(),
+        }];
+        offset_paths(&mut stock, 0.2).unwrap();
+        assert!(fit_stock(&fixed, &[stock], (110., 70.), 5., false).is_err());
+        part.entities.push(circle_entity([40., 10.], 0.2));
+        assert!(offset_paths(&mut part, 0.2).is_err());
+    }
+
+    #[test]
+    fn stock_live_feedback_tracks_size_rotation_and_mode() {
+        let mut p = json!({"sheet_sizing":"Fixed","sheet_width_mm":80,"sheet_height_mm":80,"sheet_margin_mm":5,"rotation_x_deg":90,"rotation_z_deg":0});
+        let check = |p: &Value| stock_hint(p, [0.; 3], [100., 80., 60.]).unwrap();
+        let hint = check(&p);
+        assert!(hint.contains("100 × 60") && hint.contains("70 × 70") && hint.contains("110 × 70"));
+        p["sheet_width_mm"] = json!(70);
+        p["sheet_height_mm"] = json!(110);
+        assert!(check(&p).contains("within"));
+        p["material_rotation"] = json!(false);
+        assert!(check(&p).contains("locked"));
+        p["material_rotation"] = json!(true);
+        p["stock_rotation"] = json!(false);
+        assert!(check(&p).contains("locked"));
+        p["sheet_margin_mm"] = json!(35);
+        assert!(check(&p).contains("no usable"));
+        p["sheet_sizing"] = json!("Automatic");
+        assert!(stock_hint(&p, [0.; 3], [100., 80., 60.]).is_none());
+    }
+
+    #[test]
+    fn stock_live_feedback_checks_second_set_and_presets() {
+        let p = json!({"sheet_sizing":"Fixed","sheet_preset":"400 × 400 mm","set2_enabled":true,"set2_rotation_x_deg":90});
+        assert!(
+            stock_hint(&p, [0.; 3], [40., 30., 500.])
+                .unwrap()
+                .contains("Set B")
+        );
+        assert!(
+            stock_hint(&p, [0.; 3], [40., 30., 300.])
+                .unwrap()
+                .contains("within")
+        );
     }
 
     #[test]

@@ -1,10 +1,11 @@
 use super::*;
 use craft::plugin::user_storage;
 type ResultOf<T> = Result<T, PluginError>;
-const KEY: &str = "profiles-v2";
+const KEY: &str = "profiles-v3";
 const MATERIAL: &[(&str, &str)] = &[
     ("materialType", "material_type"),
     ("thicknessMm", "material_thickness_mm"),
+    ("compensationMode", "compensation_mode"),
     ("kerfMm", "kerf_mm"),
     ("fitAllowanceMm", "fit_tolerance_mm"),
     ("minimumWallMm", "minimum_wall_mm"),
@@ -101,7 +102,7 @@ fn snapshot(kind: &str, p: &Value) -> ResultOf<Value> {
                 if text(&data, "materialType").is_empty() {
                     data["materialType"] = json!("Unspecified");
                 }
-                data["schemaVersion"] = json!(2);
+                data["schemaVersion"] = json!(3);
                 data["thicknessMm"] = json!(material_thickness(p)?);
             } else {
                 let (w, h) = stock_sheet_size(p)?;
@@ -126,8 +127,7 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
         "material" | "stock" => {
             let material = kind == "material";
             let pairs = if material { MATERIAL } else { STOCK };
-            let extra = material || d.get("sizing").is_some();
-            if d.as_object().map(|o| o.len()) != Some(pairs.len() + usize::from(extra)) {
+            if d.as_object().map(|o| o.len()) != Some(pairs.len() + 1) {
                 return Err(bad("Missing or unexpected profile fields."));
             }
             for &(key, field) in pairs {
@@ -137,7 +137,7 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
                     .clone();
             }
             if material {
-                if d["schemaVersion"] != 2
+                if d["schemaVersion"] != 3
                     || text(d, "materialType").is_empty()
                     || text(d, "preferredJoint").is_empty()
                 {
@@ -154,7 +154,7 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
                 }
                 patch["material_profile"] = json!("Custom");
             } else {
-                patch["sheet_sizing"] = d.get("sizing").cloned().unwrap_or(json!("Automatic"));
+                patch["sheet_sizing"] = d["sizing"].clone();
                 patch["sheet_preset"] = json!("Custom");
             }
         }
@@ -219,7 +219,7 @@ fn validate(kind: &str, d: &Value) -> ResultOf<Value> {
         let width = compensated_width(
             material_thickness(&patch)?,
             patch["fit_tolerance_mm"].as_f64().unwrap(),
-            patch["kerf_mm"].as_f64().unwrap(),
+            path_kerf(&patch)?,
         );
         if width <= 0. {
             return Err(bad("Fit and kerf leave no material slot width."));
@@ -237,7 +237,7 @@ fn validate(kind: &str, d: &Value) -> ResultOf<Value> {
             && compensated_width(
                 patch["rod_diameter_mm"].as_f64().unwrap(),
                 patch["fit_tolerance_mm"].as_f64().unwrap(),
-                patch["kerf_mm"].as_f64().unwrap(),
+                path_kerf(&patch)?,
             ) <= 0.
         {
             return Err(bad("Fit and kerf leave no dowel hole."));
@@ -265,41 +265,13 @@ fn decode(bytes: &[u8], kind: &str) -> ResultOf<Value> {
     if bytes.len() > 65536 {
         return Err(bad("Profile exceeds 64 KiB."));
     }
-    let mut v: Value =
+    let v: Value =
         serde_json::from_slice(bytes).map_err(|_| bad("Expected UTF-8 profile JSON."))?;
     if v.as_object().map(|o| o.len()) != Some(4) || v["kind"] != kind {
         return Err(bad("Unexpected envelope fields or record type."));
     }
     name_ok(v["name"].as_str().unwrap_or_default())?;
-    if v["version"] == 1 && kind == "preset" {
-        let old = &v["payload"];
-        if old["fitConvention"] != "nominal+fit-kerf" || old.as_object().map(|o| o.len()) != Some(7)
-        {
-            return Err(bad("Cannot establish legacy fit convention."));
-        }
-        let mut material = old["combined"].clone();
-        let mut stock = json!({"sizing":"Automatic"});
-        let map = material
-            .as_object_mut()
-            .ok_or_else(|| bad("Missing combined profile."))?;
-        for &(k, _) in STOCK {
-            let key = if k == "allowRotation" {
-                "stockRotation"
-            } else {
-                k
-            };
-            stock[k] = map
-                .remove(key)
-                .ok_or_else(|| bad("Incomplete legacy stock."))?;
-        }
-        if material["schemaVersion"] != 1 {
-            return Err(bad("Unknown legacy material."));
-        }
-        material["schemaVersion"] = json!(2);
-        v["payload"] = json!({"materialSnapshot":material,"stockSnapshot":stock,"mode":old["mode"],"sliceSets":old["sliceSets"],"joint":old["joint"],"nesting":old["nesting"],"split":old["split"]});
-        v["version"] = json!(2);
-    }
-    if v["version"] != 2 {
+    if v["version"] != 3 {
         return Err(bad("Unsupported profile version."));
     }
     validate(kind, &v["payload"])?;
@@ -314,6 +286,12 @@ fn library() -> ResultOf<Value> {
         .map_err(|_| bad("Cannot read saved profiles. Storage left unchanged."))?;
     if !v["records"].is_array() || !v["next"].is_u64() {
         return Err(bad("Invalid saved library. Storage left unchanged."));
+    }
+    for record in v["records"].as_array().unwrap() {
+        if record["version"] != 3 {
+            return Err(bad("Unsupported library version."));
+        }
+        validate(text(record, "kind"), &record["payload"])?;
     }
     Ok(v)
 }
@@ -374,7 +352,7 @@ fn store(db: &mut Value, p: &Value, kind: &str, name: &str, data: Value) -> Resu
         );
         json!(next)
     };
-    let record = json!({"id":id,"version":2,"name":name,"kind":kind,"payload":data});
+    let record = json!({"id":id,"version":3,"name":name,"kind":kind,"payload":data});
     if let Some(i) = target {
         db["records"][i] = record.clone()
     } else {
@@ -829,7 +807,7 @@ pub(super) fn execute(input: &Value) -> ResultOf<String> {
 mod tests {
     use super::*;
     #[test]
-    fn stock_sizing_round_trips_and_older_records_default_to_automatic() {
+    fn stock_sizing_round_trips_and_is_required() {
         let mut p = defaults(&schema());
         p["sheet_sizing"] = json!("Fixed");
         p["sheet_width_mm"] = json!(80);
@@ -844,7 +822,7 @@ mod tests {
                 &mut data["stockSnapshot"]
             };
             stock.as_object_mut().unwrap().remove("sizing");
-            assert_eq!(validate(kind, &data).unwrap()["sheet_sizing"], "Automatic");
+            assert!(validate(kind, &data).is_err());
         }
     }
 
@@ -853,17 +831,19 @@ mod tests {
         let mut p = defaults(&schema());
         p["body"] = json!("private");
         p["fit_tolerance_mm"] = json!(-0.15);
+        p["compensation_mode"] = json!("External");
         p["material_profile"] = json!("6 mm");
         p["sheet_preset"] = json!("600 × 400 mm");
         p["acknowledge_warnings"] = json!(true);
         for kind in ["material", "stock", "preset"] {
             let payload = snapshot(kind, &p).unwrap();
-            let v = json!({"name":"Example","kind":kind,"version":2,"payload":payload});
+            let v = json!({"name":"Example","kind":kind,"version":3,"payload":payload});
             let decoded = decode(v.to_string().as_bytes(), kind).unwrap();
             let patch = validate(kind, &decoded["payload"]).unwrap();
             assert!(patch.get("body").is_none() && patch.get("acknowledge_warnings").is_none());
             if kind != "stock" {
                 assert_eq!(patch["material_thickness_mm"], 6.);
+                assert_eq!(patch["compensation_mode"], "External");
                 assert_eq!(patch["fit_tolerance_mm"], -0.15)
             } else {
                 assert!(patch.get("kerf_mm").is_none())
@@ -922,32 +902,19 @@ mod tests {
     }
 
     #[test]
-    fn profiles_legacy_requires_known_calibration() {
-        let mut p = defaults(&schema());
-        p["fit_tolerance_mm"] = json!(-0.15);
-        let expected = snapshot("preset", &p).unwrap();
-        let mut legacy = expected.clone();
-        let obj = legacy.as_object_mut().unwrap();
-        let mut material = obj.remove("materialSnapshot").unwrap();
-        material["schemaVersion"] = json!(1);
-        let stock = obj.remove("stockSnapshot").unwrap();
-        for (k, v) in stock.as_object().unwrap() {
-            if k == "sizing" {
-                continue;
+    fn profiles_require_current_versions_and_explicit_mode() {
+        for kind in ["material", "stock", "preset"] {
+            let payload = snapshot(kind, &defaults(&schema())).unwrap();
+            let mut doc = json!({"name":"Example","version":3,"kind":kind,"payload":payload});
+            assert!(decode(doc.to_string().as_bytes(), kind).is_ok());
+            for version in [1, 2, 4] {
+                doc["version"] = json!(version);
+                assert!(decode(doc.to_string().as_bytes(), kind).is_err());
             }
-            material[if k == "allowRotation" {
-                "stockRotation"
-            } else {
-                k
-            }] = v.clone();
         }
-        legacy["combined"] = material;
-        let mut doc = json!({"name":"Calibrated","version":1,"kind":"preset","payload":legacy});
-        assert!(decode(doc.to_string().as_bytes(), "preset").is_err());
-        doc["payload"]["fitConvention"] = json!("nominal+fit-kerf");
-        let migrated = decode(doc.to_string().as_bytes(), "preset").unwrap();
-        assert_eq!(migrated["payload"], expected);
-        assert_eq!(migrated["version"], 2);
+        let mut d = snapshot("material", &defaults(&schema())).unwrap();
+        d["compensationMode"] = json!("Legacy");
+        assert!(validate("material", &d).is_err());
     }
 
     #[test]

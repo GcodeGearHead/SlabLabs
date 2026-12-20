@@ -1,6 +1,6 @@
 use super::*;
 
-const EPSILON: f64 = 1e-6;
+pub(super) const EPSILON: f64 = 1e-6;
 const EDGE_OVERRUN_MM: f64 = 0.02;
 
 #[derive(Clone, Copy)]
@@ -14,7 +14,14 @@ pub(super) struct JointGeometry {
     across: [[f64; 3]; 2],
     pub width: f64,
     fit_deficit: f64,
-    kerf: f64,
+}
+
+pub(super) fn projected_span(thickness: f64, cos: f64, sin: f64) -> f64 {
+    let half = thickness / (2. * sin.abs());
+    let shift = half * cos.abs();
+    let low = (-half - shift).min(-thickness / 2.);
+    let high = (half + shift).max(thickness / 2.);
+    high - low
 }
 
 impl JointGeometry {
@@ -34,8 +41,8 @@ impl JointGeometry {
         let cos = dot(a.normal, b.normal).abs();
         // Clear the other plate at both faces of this plate. The span includes
         // the lateral shift across this plate's thickness at an oblique angle.
-        let width = compensated_width(thickness * (1.0 + cos) / sin, fit, kerf);
-        if !width.is_finite() || width <= EPSILON {
+        let width = projected_span(thickness, cos, sin) + fit;
+        if !width.is_finite() || width - kerf <= EPSILON {
             return Err(invalid(
                 "fit_tolerance_mm",
                 "the angle-adjusted slot width plus fit tolerance minus kerf must be positive",
@@ -45,8 +52,7 @@ impl JointGeometry {
             line,
             across: [cross(line, a.normal), cross(b.normal, line)],
             width,
-            fit_deficit: (kerf - fit).max(0.0),
-            kerf,
+            fit_deficit: (-fit).max(0.0),
         }))
     }
 }
@@ -650,7 +656,7 @@ pub(super) fn dialog_checks(
         normal: directions[set],
         axes: plane_axes(directions[set], axes[set]),
     });
-    let kerf = nonnegative(params, "kerf_mm", 0.05).ok()?;
+    let kerf = path_kerf(params).ok()?;
     let fit = number(params, "fit_tolerance_mm", 0.0).ok()?;
     let geometry = match JointGeometry::new(families[0], families[1], thickness, kerf, fit) {
         Ok(Some(geometry)) => geometry,
@@ -733,7 +739,7 @@ pub(super) fn dialog_checks(
         })
         .collect();
     report.joints = joints.len();
-    let webs = weak_webs(&slots, &profiles, thickness, geometry.kerf);
+    let webs = weak_webs(&slots, &profiles, thickness);
     summarize_parts(sets, &planned_pairs, webs, &mut report);
     Some(report.dialog_hint())
 }
@@ -962,7 +968,7 @@ pub(super) fn cut_slots(
         .iter()
         .map(|&(slices, pair, _)| joint_parts([sets[0], sets[1]], slices, pair).join("/"))
         .collect();
-    let mut measured_webs = weak_webs(&slots, &profiles, thickness, geometry.kerf);
+    let mut measured_webs = weak_webs(&slots, &profiles, thickness);
 
     let mut directions = vec![[0.0; 3]; joints.len()];
     let mut roots = vec![[[0.0; 2]; 2]; joints.len()];
@@ -1108,7 +1114,6 @@ fn weak_webs(
     slots: &[Vec<Vec<Slot>>; 2],
     profiles: &[Vec<Vec<Island>>; 2],
     minimum: f64,
-    kerf: f64,
 ) -> Vec<WeakWeb> {
     let mut webs = Vec::new();
     for (slots, profiles) in slots.iter().zip(profiles) {
@@ -1147,7 +1152,7 @@ fn weak_webs(
                     .find(|[a, b]| *a < center && center < *b)
                 {
                     record(
-                        (slot.cut[1][0] - low).min(high - slot.cut[1][1]) - kerf / 2.0,
+                        (slot.cut[1][0] - low).min(high - slot.cut[1][1]),
                         slot.joint,
                         "thin slot wall",
                     );
@@ -1174,7 +1179,7 @@ fn weak_webs(
                         .iter()
                         .any(|[lo, hi]| hi.min(along[1]) - lo.max(along[0]) > EPSILON)
                     {
-                        let web = sides[1] - sides[0] - kerf;
+                        let web = sides[1] - sides[0];
                         let reason = if web <= EPSILON {
                             "overlapping slots"
                         } else {
@@ -1513,7 +1518,7 @@ mod tests {
         let (a, b) = (&slots[0][0][0], &slots[1][0][0]);
         assert!(a.cut_from_low && !b.cut_from_low);
         assert_eq!(a.cut[0][1], b.cut[0][0]);
-        assert_eq!(a.cut[1], [-1.625, 1.625]);
+        assert_eq!(a.cut[1], [-1.75, 1.75]);
         assert_eq!(a.cut[1], b.cut[1]);
 
         let (slots, report, joints) = plan(3.25);

@@ -465,7 +465,6 @@ fn crossing_hit(
     cos: f64,
     sin: f64,
     thickness: f64,
-    kerf: f64,
     sign: f64,
 ) -> bool {
     let centers = [
@@ -473,9 +472,7 @@ fn crossing_hit(
         (planes[0] - cos * planes[1]) / sin,
     ];
     let half = thickness * (1. + cos.abs()) / (2. * sin);
-    // Material surviving a laser cut must extend at least half the kerf
-    // inward from each edge. Ignore tangency at the two slot walls.
-    let width = half - kerf / 2. - PATH_EPS;
+    let width = half - PATH_EPS;
     if width <= 0. {
         return true;
     }
@@ -507,7 +504,6 @@ pub(super) fn validate(
     families: [interlock::Family; 2],
     interlocked: bool,
     thickness: f64,
-    kerf: f64,
 ) -> Value {
     let cos = dot(families[0].normal, families[1].normal);
     let axis = cross(families[0].normal, families[1].normal);
@@ -565,20 +561,7 @@ pub(super) fn validate(
                 let hit = if p.set == other.set {
                     coplanar_hit(a, b, sign)
                 } else {
-                    let allowance = if p.mates.contains_key(&other.label) {
-                        kerf
-                    } else {
-                        0.
-                    };
-                    crossing_hit(
-                        [a, b],
-                        [p.plane, other.plane],
-                        cos,
-                        sin,
-                        thickness,
-                        allowance,
-                        sign,
-                    )
+                    crossing_hit([a, b], [p.plane, other.plane], cos, sin, thickness, sign)
                 };
                 if hit {
                     conflicts.push(other.label.as_str());
@@ -620,22 +603,14 @@ mod insertion_tests {
         let fixed = rect(-8., -4., -3., 3.);
         for sign in [1., -1.] {
             assert_eq!(
-                crossing_hit([&moving, &fixed], [0., 0.], 0., 1., 3., 0., sign),
+                crossing_hit([&moving, &fixed], [0., 0.], 0., 1., 3., sign),
                 sign > 0.
             );
             assert_eq!(coplanar_hit(&moving, &fixed, sign), sign > 0.);
         }
         let thin = rect(-12., -11.9995, 1.4, 1.49);
-        assert!(crossing_hit([&moving, &thin], [0., 0.], 0., 1., 3., 0., 1.));
-        assert!(!crossing_hit(
-            [&moving, &thin],
-            [10., 0.],
-            0.,
-            1.,
-            3.,
-            0.,
-            1.
-        ));
+        assert!(crossing_hit([&moving, &thin], [0., 0.], 0., 1., 3., 1.));
+        assert!(!crossing_hit([&moving, &thin], [10., 0.], 0., 1., 3., 1.));
     }
     #[test]
     fn angled_corner_and_tangency() {
@@ -643,11 +618,11 @@ mod insertion_tests {
         let m = rect(0., 2., 2., 2.2);
         let remote = rect(-4., -3., 2., 2.2);
         let near = rect(-4., -3., -2.2, -2.);
-        assert!(!crossing_hit([&m, &remote], [0., 0.], 0.5, sin, 3., 0., 1.));
-        assert!(crossing_hit([&m, &near], [0., 0.], 0.5, sin, 3., 0., 1.));
+        assert!(!crossing_hit([&m, &remote], [0., 0.], 0.5, sin, 3., 1.));
+        assert!(crossing_hit([&m, &near], [0., 0.], 0.5, sin, 3., 1.));
         let m = rect(0., 2., -3., 3.);
         let f = rect(2., 4., -3., 3.);
-        assert!(!crossing_hit([&m, &f], [0., 0.], 0., 1., 3., 0., 1.));
+        assert!(!crossing_hit([&m, &f], [0., 0.], 0., 1., 3., 1.));
         assert!(!coplanar_hit(&m, &f, 1.));
     }
 }

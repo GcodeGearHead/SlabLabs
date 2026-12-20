@@ -1,0 +1,22 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 2,
+    "compensation_mode": "External",
+    "kerf_mm": 0.2,
+    "fit_tolerance_mm": 0.1,
+    "export_combined": true,
+    "connect_slices": true,
+    "rod_diameter_mm": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "compensation_mode": "External",
+        "dowel_cut_diameter_mm": 3.1
+      }
+    }
+  }
+}

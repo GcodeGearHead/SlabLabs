@@ -1,10 +1,10 @@
 # Roadmap
 
-## Available in 0.6.50
+## Available in 0.6.52
 
-The [0.6.50 package](dist/slablabs.zip) is pending release. The maintainer passed the desktop checks for export review, saved profiles, manual regeneration and fixed or automatic stock sizing. See the [release notes](RELEASE_NOTES.md) and [stock measurements](tests/stock-sizing.md).
+The [0.6.52 package](dist/slablabs.zip) adds [manufacturing compensation](tests/compensation.md) and a v3 profile library after the inline stock warning update. The maintainer passed the desktop checks for export review, saved profiles, manual regeneration and fixed or automatic stock sizing. See the [release notes](RELEASE_NOTES.md) and [stock measurements](tests/stock-sizing.md).
 
-The 0.6.50 build passed package inspection and all 77 host cases on SolidCraft CLI 0.67.1 with a 5,000-call ceiling. All 40 Rust tests passed. See the [assembly review](tests/follow-assembly-steps.md), [sheet measurements](tests/lay-out-sheets.md), [interlocking results](tests/generate-parts.md) and [stacked slicing results](tests/prepare-a-model.md). Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
+The 0.6.52 build passed package inspection and all 83 host cases on SolidCraft CLI 0.68.0 with a 5,000-call ceiling. All 44 Rust tests passed. See the [assembly review](tests/follow-assembly-steps.md), [sheet measurements](tests/lay-out-sheets.md), [interlocking results](tests/generate-parts.md) and [stacked slicing results](tests/prepare-a-model.md). Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
 
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
@@ -34,7 +34,10 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Apply kerf compensation to dowel-hole diameter.
 - [x] Add reusable stock-sheet presets and material-thickness profiles.
 - [x] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits safe body resizing.
-- [x] Add general kerf/fit-tolerance controls for future joints, and document where compensation is applied.
+- [x] Apply signed fit once to the modeled opening. Choose SlabLabs or External for kerf compensation.
+- [x] Check [outside edges, holes and projected slot widths](tests/compensation.md) in both modes. Confirm stock fit after compensation.
+- [x] Verify material, stock and preset transfers between v3 libraries and reject earlier versions without changing saved data.
+- [ ] Verify the new compensation selector and its dimension hints in the SolidCraft desktop dialog.
 - [x] Offer mesh simplification or repair only when supported by SolidCraft, or link to host tools.
 - [x] Add an optional first-step hollowing operation that removes picked face(s), shells the selected solid, and preserves hollow section profiles; prompt to convert mesh bodies first (0.6.17).
 
@@ -52,7 +55,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Pack bounding rectangles on custom sheets with margins, spacing, and 90-degree rotation.
 - [x] Compare row and free-rectangle placement, including alternating groups of four matching parts. Verify the 400 mm reference sheet at 80% utilization.
 - [x] In Automatic mode, check allowed orientations and grow stock only as needed for every part plus margins.
-- [ ] Make fixed-stock errors easier to notice when the top of the dialog is out of view. Check available host controls and test with Manufacturing expanded.
+- [x] Confirm 0.6.51 fixed-stock hints remain visible with Manufacturing expanded and the general error offscreen.
 - [ ] Add optional part splitting for oversized parts and verify each resulting piece fits the usable sheet.
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
 - [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
@@ -80,7 +83,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 #### Phase 6 — Interlocked slices
 
 - [x] Use two non-parallel slice directions with opposite slot entry sides along their shared intersection.
-- [x] Split shared material length equally along each crossing and size slots using stock thickness, angle, kerf, and fit tolerance.
+- [x] Split shared material length equally along each crossing and size slots using the widest projection through both faces and the signed fit allowance.
 - [x] Reject slots that sever stock, lack slot walls, or interfere with another joint. Check connectivity and interference in the finished solids.
 - [x] Report interlock issues under **Assembly** when live section checks are available. Measure thin slot walls and webs, highlight affected bodies after Run, and require acceptance before writing sheet files with unresolved errors. Review guides remain available. [Interlock checks](Functionality.md#interlock-checks)
 - [x] Check straight insertion against earlier plates, including angled crossings. [Tight fit](tests/box-insertion-tight.json) · [Oblique fit](tests/box-interlock-oblique.json)
@@ -110,19 +113,23 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 ## Completed
 
-**0.6.50 implemented, pending release.** Added Fixed and Automatic sheet sizing, smaller custom sizes, preset migration and rotation-aware fit checks. The [desktop stock checks](tests/stock-sizing.md) passed. Splitting remains disabled.
+**0.6.52 implemented, pending release.** Added SlabLabs and External compensation, projected slot widths, fitted solids and stock checks on offset paths. Recreate profiles in the v3 library. Physical validation remains open.
 
-**0.6.47–0.6.49 implemented, pending release.** Reduced dialog work on large designs, hid previous components on Generate as new and displayed edit and stale warnings together.
+**0.6.51 included in 0.6.52.** Added projected stock feedback by the margin control and exact dimensions on rejection. [Desktop checks A–C](tests/stock-sizing.md) passed on SolidCraft 0.68.0.
 
-**0.6.46 implemented, pending release.** Manual regeneration, source protection, generate-as-new, confirmed replacement and cancellation. See the [How To Manual](HOW_TO.md) and [regeneration tests](tests/prepare-a-model.md#phase-9-regeneration-review).
+**0.6.50 tagged.** Added Fixed and Automatic sheet sizing, smaller custom sizes, preset migration and rotation-aware fit checks. The [desktop stock checks](tests/stock-sizing.md) passed. Splitting remains disabled.
 
-**0.6.45 implemented, pending release.** Manufacturing now lists saved records alongside the built-in choices. Profile management supports rename without changing the record ID, category or measurements.
+**0.6.47–0.6.49 included in 0.6.50.** Reduced dialog work on large designs, hid previous components on Generate as new and displayed edit and stale warnings together.
 
-**0.6.44 implemented, pending release.** Added a preferred joint menu, named the slicing and profile-only actions explicitly and made Save profile and slice repeatable after Undo.
+**0.6.46 included in 0.6.50.** Manual regeneration, source protection, generate-as-new, confirmed replacement and cancellation. See the [How To Manual](HOW_TO.md) and [regeneration tests](tests/prepare-a-model.md#phase-9-regeneration-review).
 
-**0.6.43 implemented, pending release.** Saved material and stock profiles, self-contained fabrication presets, scoped JSON transfers and explicit collision handling. See [profile verification](tests/prepare-a-model.md#phase-8-profile-review).
+**0.6.45 included in 0.6.50.** Manufacturing now lists saved records alongside the built-in choices. Profile management supports rename without changing the record ID, category or measurements.
 
-**0.6.42 implemented, pending release.** Added critical export blocks, a revision-bound acknowledgement checkbox, live warning estimates and file and part inventories for interrupted transfers. These safeguards supersede the earlier guide exception and interlock override.
+**0.6.44 included in 0.6.50.** Added a preferred joint menu, named the slicing and profile-only actions explicitly and made Save profile and slice repeatable after Undo.
+
+**0.6.43 included in 0.6.50.** Saved material and stock profiles, self-contained fabrication presets, scoped JSON transfers and explicit collision handling. See [profile verification](tests/prepare-a-model.md#phase-8-profile-review).
+
+**0.6.42 included in 0.6.50.** Added critical export blocks, a revision-bound acknowledgement checkbox, live warning estimates and file and part inventories for interrupted transfers. These safeguards supersede the earlier guide exception and interlock override.
 
 **0.6.40 interim candidate.** Added bounded free-rectangle nesting and
 section reuse in numbered box previews. Desktop checks A–C passed on
@@ -131,8 +138,7 @@ See the [benchmarks and release limits](RELEASE_NOTES.md). Pending release.
 
 **0.6.39 test build — assembly steps.** Implemented matching step details
 for numbered preview and printable guides, with model-only collision reports.
-See the [assembly review](tests/follow-assembly-steps.md). Physical trials
-and release remain pending.
+See the [assembly review](tests/follow-assembly-steps.md). Physical trials remain pending.
 
 **0.6.38 test build — sheet layout and export.** Implemented shared layout
 checks, contour fallback reporting and reuse of the individual DXFs in ZIPs.
@@ -155,7 +161,7 @@ handling, cancellation checkpoints, a host-call reserve and bounded section repa
 See [tolerance evidence](tests/tolerances.md) for thresholds and pending desktop and
 physical checks.
 
-The repository ZIP includes changes through 0.6.50. A tagged release and
+The packaged ZIP includes changes through 0.6.52. A tagged release and
 physical dry fits are pending.
 
 - [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.

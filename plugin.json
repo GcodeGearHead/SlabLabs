@@ -1,7 +1,7 @@
 {
   "id": "slablabs",
   "name": "SlabLabs",
-  "version": "0.6.50",
+  "version": "0.6.52",
   "description": "Creates stacked or interlocked slices from a solid or mesh and nests their cut profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1", "user-storage@0.1", "storage@0.1"],
@@ -73,7 +73,8 @@
           "part_spacing_mm": {"type": "number", "title": "Spacing between parts", "default": 1, "minimum": 0, "unit": "mm"},
           "stock_rotation": {"type": "boolean", "title": "Allow stock rotation", "default": true},
           "nesting_method": {"type": "string", "title": "Nesting method", "enum": ["rectangles", "contours"], "default": "rectangles", "description": "Contours tries to fit parts into open space between exterior cut outlines to save sheets."},
-          "kerf_mm": {"type": "number", "title": "Laser kerf", "description": "Full cut width. Subtracted once from each interlocking slot width or dowel-hole diameter.", "default": 0.05, "minimum": 0, "unit": "mm"},
+          "compensation_mode": {"type": "string", "title": "Kerf compensation", "enum": ["SlabLabs", "External"], "default": "SlabLabs", "description": "SlabLabs offsets cut paths. External leaves kerf to CAM. Apply kerf in one place only."},
+          "kerf_mm": {"type": "number", "title": "Laser kerf", "description": "Full measured cut width. Use zero until calibrated. External ignores this value.", "default": 0, "minimum": 0, "unit": "mm"},
           "fit_tolerance_mm": {"type": "number", "title": "Joint fit tolerance", "description": "Signed adjustment to the interlocking slot width or dowel-hole diameter. Positive loosens the fit. Negative tightens it.", "default": 0, "unit": "mm"},
           "profile_action": {"type": "string", "title": "Library action", "default": "Use current settings", "x-solidcraft-section": "Profile management", "description": "Slicing uses the Manufacturing dropdowns. Choose an action here only to change or transfer your library.", "oneOf": [{"const": "Use current settings", "title": "None (slice normally)"}, {"const": "Save and slice", "title": "Save profile and slice"}, {"const": "Rename", "title": "Rename profile"}, {"const": "Apply", "title": "Slice with saved profile"}, {"const": "Save", "title": "Save profile only"}, {"const": "Load for editing", "title": "Load profile for editing"}, {"const": "Duplicate", "title": "Duplicate profile"}, {"const": "Delete", "title": "Delete profile"}, {"const": "Import", "title": "Import profile"}, {"const": "Export", "title": "Export profile"}, {"const": "List", "title": "List saved profiles"}, {"const": "Cancel", "title": "Cancel profile action"}]},
           "profile_kind": {"type": "string", "title": "Record to manage", "default": "material", "enum": ["material", "stock", "preset"]},

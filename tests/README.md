@@ -1,5 +1,18 @@
 # Plugin regression cases
 
+## 0.6.52 verification
+
+- [x] Pass 44 Rust tests and 83 host cases on SolidCraft CLI 0.68.0.
+- [x] Verify [inline stock feedback](stock-sizing.md) on the 0.6.51 desktop build.
+- [x] Measure [cut paths and fitted dimensions](compensation.md) for both compensation modes and check invalid exports.
+- [x] Transfer v3 profiles between isolated installations, restart and verify earlier imports leave the library intact.
+- [ ] In the 0.6.52 desktop dialog, switch compensation modes with 3 mm stock, 0.20 mm kerf and +0.10 mm fit. Check that the 90° slot path changes from 2.90 to 3.10 mm and the fitted width stays 3.10 mm.
+- [ ] Cut and measure a coupon and dry-fit the joint before production.
+
+## 0.6.51 verification
+
+All 42 Rust tests and 77 SolidCraft CLI 0.67.1 host cases passed with the same 5,000-call ceiling. See [inline stock feedback](stock-sizing.md) for dialog probe results and the completed desktop checks.
+
 ## 0.6.50 verification
 
 All 40 Rust tests and 77 host cases passed with no skipped host cases. Use SolidCraft CLI 0.67.1 and the [5,000-call configuration](../README.md#build-from-source). The CLI default of 256 host calls is too low for this package.

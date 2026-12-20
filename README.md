@@ -16,7 +16,7 @@ Start with the **[How To Manual](HOW_TO.md)**. It walks through the first run, [
 
 ## Project status
 
-**0.6.50 is ready for review, pending release.** See the [release notes](RELEASE_NOTES.md) for what changed since 0.6.40.
+**SlabLabs 0.6.52** includes inline fixed-stock warnings and two ways to handle kerf. Choose **SlabLabs** to offset cut paths or **External** to handle kerf in CAM. Angled slots clear both faces of the mating sheet. Recreate older profiles in the v3 library. See [setup and calibration](HOW_TO.md), [compensation checks](tests/compensation.md) and [release notes](RELEASE_NOTES.md).
 
 - Choose [Fixed or Automatic sheet sizing](HOW_TO.md#choose-sheet-sizing) under **Manufacturing**. Fixed keeps the dimensions you enter. Automatic tries permitted rotations before enlarging the sheet.
 - Reuse [materials, stock and fabrication presets](Functionality.md#saved-profiles). Save a profile in SolidCraft or export a separate JSON file.
@@ -29,11 +29,11 @@ Enable **Assembly → Check insertion paths** to check straight paths without ex
 
 ## Download and install
 
-The manifest requires SolidCraft 0.55.0 or later. Validation used SolidCraft CLI 0.67.1 with a 5,000 host-call limit. All 77 host cases and 40 Rust tests passed.
+The manifest requires SolidCraft 0.55.0 or later. All 44 Rust tests and 83 SolidCraft CLI 0.68.0 cases passed with a 5,000 host-call ceiling. See [test results](tests/compensation.md).
 
 **Upgrading an existing installation?** Install the new ZIP in SolidCraft even if you have already updated the repository. Verify that **Manufacturing → Sheet sizing** offers **Automatic** and **Fixed**. A 400 mm minimum tooltip indicates an older build.
 
-1. Download the [SlabLabs 0.6.50 package](dist/slablabs.zip).
+1. Download the [SlabLabs 0.6.52 package](dist/slablabs.zip).
 2. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
 3. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and review the requested permissions. The file-command grant creates editable sheet sketches. Select separate folders for read-only `imports` and write-only `exports`. SolidCraft stores explicitly saved profiles in your user settings. Design storage tracks the most recent generated components. Replacement uses component deletion only when confirmed.
 

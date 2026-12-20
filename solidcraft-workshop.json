@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "slablabs",
+  "name": "SlabLabs",
+  "kind": "plugin",
+  "version": "0.6.52",
+  "licence": "MIT",
+  "min_app_version": "0.55.0",
+  "summary": "Turn solids and meshes into stacked or interlocking slices, apply fit and optional kerf compensation, nest parts and export DXF cut files and assembly guides.",
+  "description": "README.md",
+  "category": "generators",
+  "tags": ["laser-cutting", "slicing", "nesting", "dxf", "fabrication"],
+  "permissions": ["commands:file", "files:read", "files:write"],
+  "files": [
+    { "path": "dist/slablabs.zip", "role": "package" },
+    { "path": "assets/images/SlabLabs-Banner.png", "role": "image" }
+  ]
+}

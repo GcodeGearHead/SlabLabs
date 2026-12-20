@@ -1,0 +1,39 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "compensation_mode": "SlabLabs",
+    "kerf_mm": 0.2,
+    "fit_tolerance_mm": 0.1,
+    "export_combined": true,
+    "set2_enabled": true,
+    "set2_distribution": "count",
+    "set2_slice_count": 1,
+    "set2_rotation_x_deg": 60,
+    "export_eps": true,
+    "export_pdf": true,
+    "export_preview_svg": true,
+    "export_individual": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "compensation_mode": "SlabLabs",
+        "interlocking": {
+          "slot_width_mm": 5.0961524227066315,
+          "fitted_width_mm": 5.296152422706632,
+          "projected_width_mm": 5.196152422706632
+        },
+        "files": [
+          "slice-sheet-001.dxf",
+          "slice-all-sheets.dxf",
+          "slice-layout.svg",
+          "slice-all-sheets.pdf",
+          "slice-sheet-001.eps"
+        ]
+      }
+    }
+  }
+}

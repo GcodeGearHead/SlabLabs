@@ -15,10 +15,11 @@
       "result": {
         "kind": "material",
         "name": "Built-in copy",
-        "version": 2,
+        "version": 3,
         "payload": {
           "thicknessMm": 6,
           "materialType": "Birch",
+          "compensationMode": "SlabLabs",
           "kerfMm": 0
         }
       }

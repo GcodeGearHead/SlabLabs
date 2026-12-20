@@ -1,0 +1,26 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "compensation_mode": "External",
+    "kerf_mm": 0.2,
+    "fit_tolerance_mm": 0.1,
+    "export_combined": true,
+    "set2_enabled": true,
+    "set2_distribution": "count",
+    "set2_slice_count": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "compensation_mode": "External",
+        "interlocking": {
+          "slot_width_mm": 3.1,
+          "fitted_width_mm": 3.1
+        }
+      }
+    }
+  }
+}

@@ -554,6 +554,10 @@ mod tests {
 
     #[test]
     fn regeneration_detects_source_and_settings_changes() {
+        assert_ne!(
+            settings_key(&json!({"compensation_mode":"SlabLabs"})),
+            settings_key(&json!({"compensation_mode":"External"}))
+        );
         let mut p = json!({"slice_count":3});
         let key = settings_key(&p);
         p["confirm_replace"] = json!(true);

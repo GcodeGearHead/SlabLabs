@@ -15,6 +15,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "does not fit fixed stock"
+    "message": "Use 110 × 70 mm stock"
   }
 }

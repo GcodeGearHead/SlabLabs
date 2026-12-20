@@ -1,6 +1,20 @@
-# SlabLabs 0.6.50
+# SlabLabs 0.6.52
 
-Release candidate for SolidCraft, pending publication. [Installation instructions](README.md#download-and-install) · [How To Manual](HOW_TO.md) · [Test evidence](tests/README.md)
+Choose **SlabLabs** or **External** under **Manufacturing → Kerf compensation**. Both use the widest projections through the stock for angled slots and apply signed fit once. SlabLabs offsets outside edges, holes and slot walls for the measured laser kerf. Disable kerf in CAM for these files. With External, set the kerf in CAM instead. Uncalibrated kerf and fit default to zero.
+
+**Profile change** — Recreate material, stock and preset records in the separate v3 library. Previous versions cannot be imported. See the [manual](HOW_TO.md) and [verification record](tests/compensation.md). Physical fit still needs a scrap coupon.
+
+**Fixed stock** — The warning under **Sheet edge margin** compares the estimated part size with usable stock. Run checks the final cut paths and suggests a larger sheet if needed. Switching to Automatic clears the warning.
+
+**Install** — Download [slablabs.zip](dist/slablabs.zip) and follow the [installation guide](HOW_TO.md). Verify the compensation setting on a scrap coupon before cutting a full sheet.
+
+## SlabLabs 0.6.51
+
+Included in 0.6.52. With Fixed selected, check the estimate under **Sheet edge margin** before running. Run checks actual parts and reports the affected ID and a sufficient stock size. Automatic clears the estimate. [Desktop checks A–C](tests/stock-sizing.md) passed on SolidCraft 0.68.0.
+
+## SlabLabs 0.6.50
+
+[Tagged build](https://github.com/GcodeGearHead/SlabLabs/tree/v0.6.50) for SolidCraft. [Installation instructions](README.md#download-and-install) · [How To Manual](HOW_TO.md) · [Test evidence](tests/README.md)
 
 ## Changes since 0.6.40
 
@@ -13,7 +27,7 @@ Release candidate for SolidCraft, pending publication. [Installation instruction
 
 ## Upgrading and testing
 
-Install the [repository ZIP](dist/slablabs.zip) in SolidCraft and confirm the version is **0.6.50**. Changing the ZIP on disk leaves the installed copy unchanged. Under **Preferences → Plugins**, allow at least 5,000 host calls. Review the requested folders and permissions during installation. Older stock records without a sizing mode load as Automatic.
+Install the [0.6.50 ZIP](https://github.com/GcodeGearHead/SlabLabs/raw/v0.6.50/dist/slablabs.zip) in SolidCraft and confirm the version is **0.6.50**. Changing the ZIP on disk leaves the installed copy unchanged. Under **Preferences → Plugins**, allow at least 5,000 host calls. Review the requested folders and permissions during installation. Older stock records without a sizing mode load as Automatic.
 
 All 40 Rust tests and 77 packaged host cases passed. SolidCraft CLI 0.67.1 validated the package with a 5,000-call ceiling. The maintainer passed the desktop checks for export review, profiles, manual regeneration and sheet sizing across the interim builds.
 
