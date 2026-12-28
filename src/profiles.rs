@@ -77,7 +77,6 @@ const MATERIAL: &[(&str, &str)] = &[
     ("minimumFeatureMm", "minimum_feature_mm"),
     ("minimumPieceMm", "minimum_piece_mm"),
     ("minimumClearanceMm", "minimum_clearance_mm"),
-    ("preferredJoint", "preferred_joint"),
     ("grainDirection", "grain_direction"),
     ("allowRotation", "material_rotation"),
     ("notes", "material_notes"),
@@ -157,13 +156,7 @@ fn snapshot(kind: &str, p: &Value) -> ResultOf<Value> {
                 data[key] = p[field].clone();
             }
             if kind == "material" {
-                if p["preferred_joint"] == "Other" {
-                    let custom = text(p, "custom_joint");
-                    if custom.is_empty() || custom == "Other" {
-                        return Err(invalid("custom_joint", "Enter a custom joint name."));
-                    }
-                    data["preferredJoint"] = json!(custom);
-                }
+                data["preferredJoint"] = json!("Automatic");
                 if text(&data, "materialType").is_empty() {
                     data["materialType"] = json!("Unspecified");
                 }
@@ -192,7 +185,7 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
         "material" | "stock" => {
             let material = kind == "material";
             let pairs = if material { MATERIAL } else { STOCK };
-            if d.as_object().map(|o| o.len()) != Some(pairs.len() + 1) {
+            if d.as_object().map(|o| o.len()) != Some(pairs.len() + 1 + usize::from(material)) {
                 return Err(bad("Missing or unexpected profile fields."));
             }
             for &(key, field) in pairs {
@@ -206,16 +199,7 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
                     || text(d, "materialType").is_empty()
                     || text(d, "preferredJoint").is_empty()
                 {
-                    return Err(bad(
-                        "Check material type, preferred joint and schema version.",
-                    ));
-                }
-                if !matches!(
-                    text(d, "preferredJoint"),
-                    "Automatic" | "Butt" | "Finger" | "Puzzle"
-                ) {
-                    patch["custom_joint"] = d["preferredJoint"].clone();
-                    patch["preferred_joint"] = json!("Other");
+                    return Err(bad("Check material type and profile schema."));
                 }
                 patch["material_profile"] = json!("Custom");
             } else {
@@ -629,7 +613,35 @@ fn library_fields(
     }
     Ok(())
 }
+const CNC_NOTICE: &str =
+    "CNC is not available yet. Check Laser-Cut to restore the settings and run SlabLabs.";
+
+fn manufacturing_fields(values: &Value, patches: &mut serde_json::Map<String, Value>) -> bool {
+    if values["laser_cut"] == false {
+        for key in schema().as_object().unwrap().keys() {
+            patches.insert(key.clone(), json!({"visible":false}));
+        }
+        patches.insert(
+            "laser_cut".into(),
+            json!({"visible":true,"hint":CNC_NOTICE}),
+        );
+        return true;
+    }
+    patches.insert(
+        "laser_cut".into(),
+        json!({"hint":"Uncheck for CNC (planned)."}),
+    );
+    patches.insert(
+        "export_individual".into(),
+        json!({"visible":false,"value":false}),
+    );
+    false
+}
+
 pub(super) fn dialog(values: &mut Value, patches: &mut serde_json::Map<String, Value>) -> bool {
+    if manufacturing_fields(values, patches) {
+        return true;
+    }
     let action = text(values, "profile_action").to_string();
     let saving = matches!(action.as_str(), "Save" | "Save and slice");
     let target = matches!(
@@ -714,14 +726,15 @@ pub(super) fn dialog(values: &mut Value, patches: &mut serde_json::Map<String, V
         patches.get_mut("profile_action").unwrap()["hint"] =
             json!("Choose an available saved profile or reset to custom settings.");
     }
-    patches.entry("custom_joint").or_insert(json!({}))["visible"] =
-        json!(values["preferred_joint"] == "Other");
     !matches!(
         action.as_str(),
         "" | "Use current settings" | "Save and slice" | "Apply"
     )
 }
 pub(super) fn execute(input: &Value) -> ResultOf<String> {
+    if input["laser_cut"] == false {
+        return Err(invalid("laser_cut", CNC_NOTICE));
+    }
     if input["output_action"] == "Cancel"
         && matches!(
             text(input, "profile_action"),
@@ -1011,13 +1024,45 @@ mod tests {
     }
 
     #[test]
-    fn profiles_joint_menu_preserves_custom_names() {
-        let mut p = defaults(&schema());
-        for joint in ["Automatic", "Butt", "Finger", "Puzzle", "Custom seam"] {
-            p["preferred_joint"] = json!(joint);
-            let d = snapshot("material", &p).unwrap();
+    fn manufacturing_controls_and_sections() {
+        let fields = schema();
+        assert_eq!(fields["laser_cut"]["default"], true);
+        assert_eq!(fields["distribution"]["x-solidcraft-section"], "The Slabs");
+        assert_eq!(
+            fields["repair_limit_mm"]["x-solidcraft-section-open"],
+            false
+        );
+        for values in [json!({}), json!({"laser_cut":true})] {
+            let mut patches = serde_json::Map::new();
+            assert!(!manufacturing_fields(&values, &mut patches));
+            assert_eq!(
+                patches["export_individual"],
+                json!({"visible":false,"value":false})
+            );
+            for field in ["export_zip", "export_combined"] {
+                assert!(patches.get(field).is_none());
+            }
+        }
+        let cnc = json!({"laser_cut":false,"export_combined":true,"profile_action":"Save"});
+        let mut patches = serde_json::Map::new();
+        assert!(manufacturing_fields(&cnc, &mut patches));
+        assert_eq!(patches["laser_cut"]["visible"], true);
+        assert_eq!(patches["export_combined"]["visible"], false);
+        assert!(execute(&cnc).is_err());
+    }
+
+    #[test]
+    fn material_profiles_do_not_select_a_joint() {
+        let fields = schema();
+        for key in ["preferred_joint", "custom_joint", "regeneration"] {
+            assert!(fields.get(key).is_none());
+        }
+        let mut d = snapshot("material", &defaults(&fields)).unwrap();
+        assert_eq!(d["preferredJoint"], "Automatic");
+        for old in ["Finger", "Custom seam"] {
+            d["preferredJoint"] = json!(old);
             let patch = validate("material", &d).unwrap();
-            assert_eq!(snapshot("material", &patch).unwrap(), d);
+            assert!(patch.get("preferred_joint").is_none() && patch.get("split_joint").is_none());
         }
     }
 

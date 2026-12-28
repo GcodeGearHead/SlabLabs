@@ -2,6 +2,29 @@
 
 For 0.6.55 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
 
+## Phase 11C · Split assembly
+
+Use [the same host and package](lay-out-sheets.md#phase-11c--split-calibration-and-review). Run `cargo test --lib split_island_matches_guide_and_reassembles_before_insertion` for the two-island case. Print the guides from [Butt](split-butt.json), [Puzzle](split-puzzle.json) and [interference](split-blocked-insertion.json) with assembly export enabled in a disposable folder. Keep the interference case digital.
+
+| Check | Expected | Observed |
+| --- | --- | --- |
+| Split island, 3 mm stock, zero fit | Rebuild A-3.1 before inserting it. Leave A-3.2 separate. | Both Puzzle paths matched in reverse along the entire seam within 0.000001 mm. The sum of both fitted areas matched 6,000 mm² within 0.000001 mm². A-3.1-S1 and S2 joined at A-3.1-J1, then A-3.1, then A-3.2. Each sheet ID agreed with placement. |
+| Box at zero fit | Place the first piece, seat its mate, then insert the parent. | The host step map, HTML and Chrome 159 print-to-PDF all showed A-1-S1 on sheet 001, A-1-S2 on 002, A-1-J1 on both, then A-1 at step 3. Both Butt and Puzzle reported clear. The Butt guide showed one arrow per child and both on the parent. |
+| Butt job, seam 1 overridden to Puzzle, −0.10 mm fit | Flag the interfering mate before insertion. | Step 2 identified A-1-S2 against A-1-S1 at A-1-J1. The host returned `clear: false` and the print included the interference warning. Review can still permit file export. Never fabricate this example. |
+
+Chrome put all three steps on page 1 and the final reminder on page 2. In the Puzzle print the reminder's heading stayed on page 1. Check both pages.
+
+The maintainer's [desktop results](split-planning.md#desktop-results) cover joint selection on 0.6.54 and arrow and preview checks on the identical 0.6.55 release used here. This run compared host results and actual print output. See the desktop results below for the follow-up. No physical assembly was performed.
+
+### Desktop retest
+
+The maintainer passed A (arrows) and C (interference) on 0.6.56. Test B remains open. Use the local 0.6.57 ZIP and a disposable [box](box_reference.sc). Set original size, one slice, X 90°, Z 0°, 3 mm material, zero kerf and fit, Fixed stock, 5 mm margins and splitting on. Reset the override to Use job. Use a fresh export prefix for each run.
+
+1. **Arrows** — Choose Butt on 80 × 80 mm stock. Export a guide and combined DXF with **Engrave Butt arrows in DXF** off. Expect one orange arrow on each child and two on the assembled parent. Turn engraving on and reapprove. The same arrows should appear in both guides, with six ENGRAVE_GUIDES strokes only in the second DXF.
+2. **Seam selection** — Set stock to 50 × 80 mm. In **Assembly**, set **Assembly preview step** to 0. In **Manufacturing**, switch **Preview seam number** from 1 to 2. This selector starts at 1. Check Messages for S1/S2 then S2/S3. Equal strips can look alike. Return to seam 1 before restoring 80 × 80 mm stock.
+3. **Fit** — Choose Puzzle directly under Joint. Turn off assembly export and insertion checks. Enter −0.10 mm fit. Expect a warning beside the fit field and step 2 interference at A-1-J1 in Messages. Never fabricate the interference example. Restore zero fit to clear the warning.
+
+
 Use fresh copies of box_reference.sc and the case parameters below with
 3 mm stock. Follow the [package checks](generate-parts.md). Compare step 0
 (all parts), then each numbered preview with the same numbered article

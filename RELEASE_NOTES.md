@@ -1,3 +1,20 @@
+# SlabLabs 0.6.58
+
+### Changes since v0.6.55
+
+- Set model size in Setup. Find slicing, interlocking and dowels in The Slabs. Advanced starts collapsed.
+- Leave Laser-Cut checked. CNC is planned and produces no output.
+- Choose one joint and preview the fitted pair in 3D at assembly step 0. Negative Finger and Puzzle fits trigger interference warnings.
+- See Butt alignment arrows in the assembly guide with optional DXF engraving. Export a combined DXF or a ZIP of separate sheets.
+
+### Installation
+
+Install the attached **slablabs.zip** in SolidCraft. [How to use SlabLabs](https://github.com/GcodeGearHead/SlabLabs/blob/v0.6.58/HOW_TO.md)
+
+### Verification
+
+65 Rust tests passed. SolidCraft CLI 0.75.0 passed 90 of 98 cases. Angled Cat profiles and concave spline sections still have [known export issues](https://github.com/GcodeGearHead/SlabLabs/blob/v0.6.58/ROADMAP.md#export-repairs). Physical joint trials remain pending.
+
 # SlabLabs 0.6.55
 
 Split oversized slices across fixed sheets and follow each piece from the cutting layout to the assembled model.

@@ -138,7 +138,7 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             } else if key.starts_with("split_puzzle") {
                 advanced && matches!(joint, "Puzzle" | "Automatic")
             } else if key == "split_alignment_arrows" {
-                matches!(joint, "Butt" | "Automatic")
+                matches!(joint, "Butt" | "Automatic") || values["split_override"] == "Butt"
             } else if key == "split_max_pieces" {
                 advanced
             } else {
@@ -156,7 +156,7 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 "Puzzle" =>
                     "Rounded tabs seat perpendicular to the face. The neck must be narrower than the head.",
                 _ =>
-                    "Uses material preference and feasible joint sizes. Check the numbered pair in Preview and Messages.",
+                    "Uses material category and feasible joint sizes. Select a joint to require it.",
             });
         }
         let loaded = if values.get("active_material").is_some()
@@ -405,6 +405,19 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         .iter()
         .any(|k| effective[*k] == true);
         let scope = seam_scope(&design, body, &effective).unwrap_or_default();
+        if split_active
+            && values["split_scope"]
+                .as_str()
+                .and_then(|v| v.split_once(':'))
+                .is_some_and(|(previous, _)| {
+                    scope
+                        .split_once(':')
+                        .is_some_and(|(next, _)| previous != next)
+                })
+        {
+            patches.entry("assembly_step").or_insert(json!({}))["value"] = json!(0);
+            effective["assembly_step"] = json!(0);
+        }
         patches.insert("split_scope".into(), json!({"visible":false,"value":scope}));
         if values["split_override"]
             .as_str()
@@ -415,6 +428,19 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         {
             patches.insert("split_override".into(),json!({"visible":split_active,"value":"Use job","hint":"The source, seam or layout changed. Review the new pair before overriding it."}));
             effective["split_override"] = json!("Use job");
+        }
+        if split_active {
+            let step = effective["assembly_step"].as_u64().unwrap_or(0);
+            patches.entry("split_seam").or_insert(json!({}))["hint"] = json!(if step > 0 {
+                "Seams start at 1. To see the pair, go to Assembly and set Assembly preview step to 0."
+            } else {
+                "Pair preview active. Seams start at 1. Two pieces have one seam. Three pieces have two."
+            });
+            if let Some(message) = split_fit_hint(&effective) {
+                for key in ["fit_tolerance_mm", "assembly_step"] {
+                    patches.entry(key).or_insert(json!({}))["hint"] = json!(message);
+                }
+            }
         }
         let revision = job_revision(&design, body, &effective).unwrap_or_default();
         let summary = if requested && !second_enabled && design["deferred"] != true {
@@ -655,13 +681,18 @@ fn seam_scope(design: &Value, body: &Value, p: &Value) -> Result<String, PluginE
                     k.as_str(),
                     "split_override"
                         | "split_alignment_arrows"
+                        | "fit_tolerance_mm"
                         | "assembly_step"
                         | "validate_insertion"
                         | "file_prefix"
                 )
         });
     }
-    job_revision(design, body, &options)
+    let revision = job_revision(design, body, &options)?;
+    Ok(format!(
+        "{}:{revision}",
+        p["split_seam"].as_u64().unwrap_or(1)
+    ))
 }
 fn job_revision(design: &Value, body: &Value, params: &Value) -> Result<String, PluginError> {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -1063,6 +1094,22 @@ fn transfer_outputs(
     Ok(())
 }
 
+fn split_fit_hint(p: &Value) -> Option<&'static str> {
+    if p["fit_tolerance_mm"].as_f64()? >= 0. {
+        return None;
+    }
+    let fitted = |key: &str| matches!(p[key].as_str(), Some("Finger" | "Puzzle"));
+    Some(
+        if fitted("split_override") || (fitted("split_joint") && p["split_override"] != "Butt") {
+            "WARNING — Negative fit causes interference on Finger and Puzzle seams. Set fit to 0 mm for nominal sizing."
+        } else if p["split_joint"] == "Butt" {
+            "Butt edges stay straight. Fit tolerance has no effect on a Butt seam."
+        } else {
+            "WARNING — Negative fit can cause interference on Finger or Puzzle seams. Check Messages for affected steps."
+        },
+    )
+}
+
 fn split_stage(steps: &[Value], step: usize) -> (usize, Vec<&str>) {
     let started = &steps[..step.min(steps.len())];
     let completed = started.iter().filter(|s| s["parent"].is_null()).count();
@@ -1418,7 +1465,10 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let export_assembly = params["export_assembly"].as_bool().unwrap_or(false);
-    let check_paths = export_assembly || params["validate_insertion"].as_bool().unwrap_or(false);
+    let split_enabled = params["sheet_sizing"] == "Fixed" && params["split_parts"] == true;
+    let check_paths = export_assembly
+        || params["validate_insertion"].as_bool().unwrap_or(false)
+        || (split_enabled && fit_tolerance < 0.);
     let sheet_exports_requested = [
         export_individual,
         export_combined,
@@ -1429,7 +1479,6 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     ]
     .into_iter()
     .any(|enabled| enabled);
-    let split_enabled = params["sheet_sizing"] == "Fixed" && params["split_parts"] == true;
     let layout_requested = create_editable_layout
         || export_assembly
         || sheet_exports_requested
@@ -1914,7 +1963,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     run_result.insert("findings".into(), json!(findings));
     run_result.insert("export_review".into(), json!({"status":review_status}));
     let add_steps = |result: &mut serde_json::Map<String, Value>, sheets: &[PackSheet]| {
-        if !check_paths && preview_step == 0 {
+        if !check_paths && preview_step == 0 && result.get("split_seams").is_none() {
             return;
         }
         let reports = result
@@ -2089,6 +2138,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     } else {
         None
     };
+    let mut guide_only = std::collections::BTreeMap::new();
     let mut preview_parts = std::collections::BTreeMap::new();
     let mut split_reports: Vec<Value> = Vec::new();
     let selected = integer(params, "split_seam", 1)?.max(1);
@@ -2199,7 +2249,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                             override_applied = true;
                         }
                         let mut proposal = proposal?;
-                        let mut reports = proposal.prepare(params)?;
+                        let mut reports = proposal.prepare(params, &mut guide_only)?;
                         if chosen {
                             let mut alternatives = vec![];
                             for other in ["Butt", "Finger", "Puzzle"] {
@@ -2230,7 +2280,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                             }
                             reports[local - 1]["alternatives"] = json!(alternatives);
                         }
-                        if preview && preview_step > 0 {
+                        if preview && (preview_step > 0 || chosen) {
                             let family = if set_index == 'A' {
                                 family1
                             } else {
@@ -2282,7 +2332,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         let selected_report = split_reports.get(selected - 1).ok_or_else(|| {
             invalid(
                 "split_seam",
-                format!("Select a seam from 1 to {}.", split_reports.len()),
+                if split_reports.len()==1 {
+                    "This split has two pieces and only one seam. Select 1. Use smaller stock for more seams.".to_owned()
+                } else {format!("Select a seam from 1 to {}.", split_reports.len())},
             )
         })?;
         let mut summary = format!(
@@ -2412,87 +2464,82 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     };
     add_steps(&mut run_result, &sheets);
     if !split_reports.is_empty() && run_result["insertion"]["clear"] == false {
-        let warning = format!(
-            "Stop and review assembly. {}",
-            run_result["insertion"]["issues"]
-        );
+        let issues = &run_result["insertion"]["issues"];
+        let warning = if let Some(issue) = issues
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["seam"].is_string()))
+        {
+            format!(
+                "Assembly warning. Step {} · {} at {}. {}",
+                issue["step"],
+                issue["part"].as_str().unwrap_or_default(),
+                issue["seam"].as_str().unwrap_or_default(),
+                issue["reason"].as_str().unwrap_or_default()
+            )
+        } else {
+            format!("Stop and review assembly. {issues}")
+        };
+        let previous = run_result["warning"].as_str().unwrap_or_default();
+        run_result.insert("warning".into(), json!(format!("{warning} {previous}")));
         craft::plugin::log::log(
             craft::plugin::log::Level::Warn,
             &warning.chars().take(900).collect::<String>(),
         );
     }
     if preview && !split_reports.is_empty() {
-        if preview_step > 0 {
-            let steps = run_result["assembly_map"].as_array().unwrap();
-            let (visible, children) = split_stage(steps, preview_step);
-            let shown: std::collections::HashSet<_> = plan
-                .iter()
-                .take(visible)
-                .flat_map(|p| &p.island.names)
-                .collect();
-            let hide: Vec<_> = plan
-                .iter()
-                .skip(visible)
-                .flat_map(|p| &p.island.names)
-                .filter(|n| !shown.contains(n))
-                .collect();
-            if !hide.is_empty() {
-                run_json("browser.visibility", json!({"items":hide,"visible":false}))?;
-            }
-            for (i, id) in children.iter().enumerate() {
-                let (piece, family, station) = preview_parts.get(*id).ok_or_else(|| {
-                    invalid(
-                        "assembly_step",
-                        "Missing child profile for the current step.",
-                    )
-                })?;
-                preview_piece(piece, *family, *station, thickness, i + 1 == children.len())?;
-            }
-            let labels = plan
-                .iter()
-                .take(visible)
-                .map(|p| p.label.as_str())
-                .chain(children)
-                .collect::<Vec<_>>();
-            let labels = json!(labels);
-            let n = steps.len();
-            let a = run_result.get_mut("assembly").unwrap();
-            a["total_parts"] = json!(n);
-            a["current_part"] = a["current_step"]["part"].clone();
-            a["visible_parts"] = labels;
-        } else {
-            let seam = &split_reports[selected - 1];
-            let horizontal = seam["axis"] == 1;
-            let ids = &seam["pieces"];
-            let mut pair = PackSheet::default();
-            let mut w = 5_f64;
-            let mut h = 5_f64;
-            for id in ids.as_array().unwrap() {
-                let part = sheets
+        let steps = run_result["assembly_map"].as_array().unwrap();
+        let seam = &split_reports[selected - 1];
+        let (visible, children) = if preview_step == 0 {
+            (
+                0,
+                seam["pieces"]
+                    .as_array()
+                    .unwrap()
                     .iter()
-                    .flat_map(|sh| &sh.placements)
-                    .find(|p| id == &p.part.label)
-                    .ok_or_else(|| invalid("split_seam", "Missing mate in nested inventory."))?
-                    .part
-                    .clone();
-                let (x, y) = placement_size(&part, false);
-                pair.placements.push(Placement {
-                    part,
-                    x: if horizontal { 5. } else { w },
-                    y: if horizontal { h } else { 5. },
-                    rotate: false,
-                });
-                if horizontal {
-                    h += y + 5.;
-                    w = w.max(x + 10.);
-                } else {
-                    w += x + 5.;
-                    h = h.max(y + 10.);
-                }
-            }
-            let pair = [pair];
-            let preview_layout = sheet_export::Layout::new(&pair, w, h)?;
-            create_nested_sheet_layout(&preview_layout, &[None], w * h, w, min, max)?;
+                    .filter_map(Value::as_str)
+                    .collect(),
+            )
+        } else {
+            split_stage(steps, preview_step)
+        };
+        let shown: std::collections::HashSet<_> = plan
+            .iter()
+            .take(visible)
+            .flat_map(|p| &p.island.names)
+            .collect();
+        let hide: Vec<_> = plan
+            .iter()
+            .skip(visible)
+            .flat_map(|p| &p.island.names)
+            .filter(|n| !shown.contains(n))
+            .collect();
+        if !hide.is_empty() {
+            run_json("browser.visibility", json!({"items":hide,"visible":false}))?;
+        }
+        for (i, id) in children.iter().enumerate() {
+            let (piece, family, station) = preview_parts.get(*id).ok_or_else(|| {
+                invalid(
+                    "assembly_step",
+                    "Missing child profile for the current step.",
+                )
+            })?;
+            preview_piece(piece, *family, *station, thickness, i + 1 == children.len())?;
+        }
+        let labels = plan
+            .iter()
+            .take(visible)
+            .map(|p| p.label.as_str())
+            .chain(children)
+            .collect::<Vec<_>>();
+        let labels = json!(labels);
+        let n = steps.len();
+        let a = run_result.get_mut("assembly").unwrap();
+        a["total_parts"] = json!(n);
+        a["current_part"] = a["current_step"]["part"].clone();
+        a["visible_parts"] = labels;
+        if preview_step == 0 {
+            a["selected_seam"] = seam["id"].clone();
+            a["current_part"] = seam["pieces"][1].clone();
         }
         commands::run("view.fit", "{}")?;
     }
@@ -2551,6 +2598,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             connect_slices.then_some(rod_diameter),
             run_result["warning"].as_str().unwrap_or_default(),
             interlock_errors || run_result["insertion"]["clear"] == false,
+            &guide_only,
             run_result["assembly_map"].as_array().unwrap(),
         );
         outputs.push((format!("{prefix}-assembly.html"), guide.into_bytes()));
@@ -6761,7 +6809,16 @@ mod nesting_tests {
         let expanded = assembly::expand_steps(&parts, &sheets, families, &[seam], -0.1);
         assert_eq!(expanded[1]["status"], "review");
         let print = assembly::guide_steps(
-            &parts, &sheets, families, true, 3., None, "", true, &expanded,
+            &parts,
+            &sheets,
+            families,
+            true,
+            3.,
+            None,
+            "",
+            true,
+            &std::collections::BTreeMap::new(),
+            &expanded,
         );
         assert!(
             print.find("-S2</label>").unwrap() < print.find("Insert the assembled parent").unwrap()

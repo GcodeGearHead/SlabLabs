@@ -1,6 +1,6 @@
 # SlabLabs How To Manual
 
-For SlabLabs 0.6.55 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
+For SlabLabs 0.6.58 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
 
 [First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
 
@@ -9,7 +9,7 @@ For SlabLabs 0.6.55 on SolidCraft. All lengths are in millimetres. Angles are in
 1. Download [slablabs.zip](dist/slablabs.zip). Set **Preferences → Plugins → Max plugin host calls** to at least **5,000**. In SolidCraft open **Preferences → Plugins → Install plugin** and select the ZIP. Review the updated permissions. Use a dedicated read-only folder for **imports** and a separate write-only folder for **exports**. SlabLabs also uses per-user storage for profiles and design storage to identify generated components.
 2. Open a copy of the [reference box](tests/box_reference.sc). Confirm the design uses mm.
 3. On **Model**, click the **Plugins** group label to open its menu, then select **SlabLabs**. Expand the section headings to find the controls. Leave **Setup → Body name** blank for the single box. Leave **Previous output** at **Generate as new**.
-4. Under **Slice Direction 1**, choose **count** and enter **3** for **Requested slice count**. Leave the second direction off. Under **Manufacturing**, leave **Fabrication preset** at **None (individual settings)**, choose **3 mm** under **Material profile** and **400 × 400 mm** under **Stock preset**.
+4. Under **The Slabs**, choose **count** for **Slice distribution (A)** and enter **3** for **Requested slice count (A)**. Leave the second direction off. Under **Manufacturing**, keep **Laser-Cut** checked. Leave **Fabrication preset** at **None (individual settings)**, choose **3 mm** under **Material profile** and **400 × 400 mm** under **Stock preset**.
 5. Check **Profile management → Library action**. Choose **None (slice normally)**. Under **Export**, enable **Create editable sheet layout** and leave all file formats off.
 6. With **Preview** enabled, inspect the stack. Click **Run**. In the Browser look for **SlabLabs Output** with three slices and **Nested Sheet DXF** with the cut and guide sketches. The source remains in the design, hidden. No external files should appear.
 7. Save the SolidCraft design to keep the generated components and their ownership information. Use **Undo** to undo model changes. Closing the dialog discards its temporary preview.
@@ -35,7 +35,7 @@ This example uses a sample called **6mm Birch**. Enter measured values for your 
 2. Set **Material thickness** to **6**. Enter **Birch** under **Material category (optional)**. The category describes the stock. It never creates another profile.
 3. Under **Manufacturing**, choose **Kerf compensation**. Select **SlabLabs** for ready-to-cut paths and disable CAM compensation. Select **External** to apply kerf in CAM. Enter the full measured **Laser kerf** and a signed **Joint fit tolerance**. Leave both at zero until calibrated. Positive fit loosens a joint. Negative fit tightens it. For a 6 mm perpendicular slot with −0.10 mm fit, both modes model a 5.90 mm opening. With 0.15 mm kerf, SlabLabs draws a 5.75 mm slot and adds 0.075 mm per outside edge. External draws 5.90 mm and leaves outside edges unchanged. Check the dimensions beside the selector and cut a scrap coupon first.
 4. Set any known manufacturing limits. **Minimum wall** is the smallest remaining web of material you will accept. A 6 mm sheet does not imply a 6 mm minimum wall. Zero for wall, feature or piece means unknown. A named profile shows an unset wall as **not set**. Unverified limits may require acknowledgement before export.
-5. **Minimum clearance** limits how close parts can be on the sheet. Disable **Allow material rotation** for a fixed orientation. For Solid timber, enter X or Y for the grain along the finger projection in the original section. Automatic joint selection tries the saved preference first when feasible. Choosing **Other** reveals **Custom joint name**.
+5. **Minimum clearance** limits how close parts can be on the sheet. Disable **Allow material rotation** for a fixed orientation. For Solid timber, enter X or Y for the grain along the finger projection in the original section. Choose the joint under **Split oversized parts**. Material profiles do not select a joint.
 6. Expand **Profile management**. Set **Library action** to **Save profile only**. **Record to manage** and **Save as** now appear. Choose **material** and enter **6mm Birch** in **Save as**. Click **Run**.
 7. Reopen SlabLabs and select **Manufacturing → Material profile → 6mm Birch**. Verify the thickness, category and limits. Leave **Library action** at **None (slice normally)** to slice with this material.
 
@@ -66,7 +66,7 @@ For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock needs splitti
 
 1. Under **Manufacturing**, choose **Fixed** sheet sizing and enter the actual sheet dimensions and edge margin. Allow rotation only if the material and machine permit it. SlabLabs tries allowed orientations before splitting. Automatic sheet sizing always grows to fit.
 2. Enable **Split oversized parts**. Choose **Automatic** for seam direction or set Horizontal or Vertical in the original section coordinates. A vertical seam divides left and right pieces. Keep **Create editable sheet layout** enabled to get cut and guide sketches.
-3. Choose **Joint for this job**. Automatic considers material preference, category and geometry. A manual selection must fit. Under **Advanced split settings**, choose a limit of 2–10 pieces across the original island. A dimension of zero restores its thickness-based target.
+3. Choose **Joint**. Automatic considers material category and geometry. A manual selection must fit. Under **Advanced split settings**, choose a limit of 2–10 pieces across the original island. A dimension of zero restores its thickness-based target.
 
 | Choice | What to expect |
 |---|---|
@@ -74,11 +74,11 @@ For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock needs splitti
 | Finger | Alternating tabs. Target width and total depth each default to twice the measured thickness. For solid timber set the grain along the projection axis, X or Y. |
 | Puzzle | Rounded tabs. Head, neck and reach default to 3, 2 and 4 times thickness. Keep the neck narrower than the head. Seat perpendicular to the face. |
 
-4. Set **Assembly preview step** to 0. Check the pair beside the model and read **Messages** for joint choice, dimensions and alternatives. **Preview seam number** selects a pair across the job. Turn on **List all seams in Messages** for the numbered list. For example, A-1-S1 and A-1-S2 share A-1-J1. A coordinate of 0 mm can be the centre of a section.
+4. Under **Assembly**, set **Assembly preview step** to 0. Under **Manufacturing**, keep **Preview seam number** at 1 for the first seam. This second field always starts at 1. Check the two fitted pieces in 3D and read **Messages** for joint choice, dimensions and alternatives. **Preview seam number** selects a pair across the job and changing it returns to step 0. Two pieces have one seam. To try two seams, split a 100 × 60 mm rectangle on 50 × 80 mm stock with 5 mm margins, Butt and zero kerf. Seam 1 shows S1 and S2. Seam 2 shows S2 and S3. Equal strips can look alike. Check the IDs in Messages. Turn on **List all seams in Messages** for the numbered list. For example, A-1-S1 and A-1-S2 share A-1-J1. A coordinate of 0 mm can be the centre of a section.
 5. Use **Override selected seam** for a different joint on the current pair. Return to **Use job** to remove it. Changing the seam number or source geometry resets the override. Recheck all piece sizes and sheet assignments after edits. Reduce the model, change the joint or increase the stock if the planner stops.
-6. For Butt, optionally enable **Butt alignment arrows**. In DXF, assign **ENGRAVE_GUIDES** to an engraving operation only if wanted. The printed guide shows each arrow in orange at its DXF position after turning the piece into assembly orientation. The assembled parent shows both marks. If there is no clear shared position, both marks are omitted. **SEAM_IDS** and **GUIDE** are identification layers. Only **OUTLINE** and **HOLES** are cut geometry.
+6. For Butt, the guide shows alignment arrows wherever both fit. Enable **Engrave Butt arrows in DXF** to include the same marks on the sheets. With engraving off the arrows appear only in the guide. In DXF, assign **ENGRAVE_GUIDES** to an engraving operation only if wanted. The printed guide shows each arrow in orange at its DXF position after turning the piece into assembly orientation. The assembled parent shows both marks. If there is no clear shared position, both marks are omitted. **SEAM_IDS** and **GUIDE** are identification layers. Only **OUTLINE** and **HOLES** are cut geometry.
 7. For files, choose the output formats and **Printable assembly guide** if required. Inspect the preview and Messages, then tick **I acknowledge these warnings** under **Export** before Run. Without acknowledgement the editable layout can still be created, but files are withheld. A changed revision needs another review. Critical errors always block files.
-8. Increase **Assembly preview step** from 1. For a two-piece split, step 1 shows S1, step 2 shows S1 and S2 together, and step 3 shows the assembled parent. The current child is teal and earlier children are blue-grey. These temporary bodies use the fitted dimensions before kerf compensation. Run still produces the complete job. In the guide, locate each piece by sheet and turn angle. Join children on the bench before placing the assembled parent. For insertion checks without a printable guide, select **Check insertion paths**. Stop on a seating warning and check fit on scrap. The sliced model represents assembled parents. The sheet sketches carry the separate cut pieces.
+8. Increase **Assembly preview step** from 1. For a two-piece split, step 1 shows S1, step 2 shows S1 and S2 together, and step 3 shows the assembled parent. The current child is teal and earlier children are blue-grey. These temporary bodies use the fitted dimensions before kerf compensation. Run still produces the complete job. In the guide, locate each piece by sheet and turn angle. Join children on the bench before placing the assembled parent. For full insertion checks without a printable guide, select **Check insertion paths**. A negative **Joint fit tolerance** triggers an interference check for Finger and Puzzle even when both options are off. Changing the fit keeps your selected seam override and requires a fresh review. Butt seams ignore fit. Stop on a seating warning and check fit on scrap. The sliced model represents assembled parents. The sheet sketches carry the separate cut pieces.
 
 Use the [worked example](tests/split-planning.md) to check dimensions and the [3 mm calibration assets](assets/calibration/README.md) to test physical fit independently. No trial data entry is required.
 
@@ -122,7 +122,7 @@ Open **Profile management**. **Library action** determines the fields below it. 
 
 ## Regenerate after a change
 
-**Setup → Regeneration** is **Manual**. SolidCraft can notify a read-only listener about changes but cannot use that listener to edit the design. Changing a setting can refresh Preview. Only an explicit Run commits new geometry. No background job writes files.
+Regeneration is manual. There is no mode selector. SolidCraft can notify a read-only listener about changes but cannot use that listener to edit the design. Changing a setting can refresh Preview. Only an explicit Run commits new geometry. No background job writes files.
 
 **Checking a manual edit** — After Run, keep the design tab open. Edit **Nested Sheet DXF → Sheet 001 Cut**, add a short line away from the cuts, and finish the sketch. Return to **Model**. Click the **Plugins** group label to open the menu and choose **SlabLabs** again, just as on the first run. Keep the same design tab open. Cancel the plugin and check that the line remains. If SolidCraft asks to save changes to the named design, choose **Cancel** to keep working. Save before closing the design, or use **Save As** for a test copy. Saving a library profile is unrelated.
 
@@ -139,12 +139,14 @@ If the source disappeared, restore it or enter another valid body name and gener
 
 | Goal | Control and expected change |
 |---|---|
-| Resize the model | **Scaling → Final model size**. Uniform reveals Longest dimension. Per axis reveals X, Y and Z. Original preserves scale. |
+| Choose a manufacturing method | Leave **Manufacturing → Laser-Cut** checked for the available tools. Unchecking it shows the CNC notice. CNC cannot run yet. Check Laser-Cut again to return. |
+| Set a repair limit | Expand **Advanced** to change the maximum profile repair gap. The section starts collapsed. |
+| Resize the model | **Setup → Final model size**. Uniform reveals Longest dimension. Per axis reveals X, Y and Z. Original preserves scale. |
 | Hollow a solid | Enable **Hollow model before slicing** under Setup. Pick faces and set inward wall thickness. This is separate from the material minimum wall. |
-| Change slice quantity | Select **count** and set Requested slice count, or choose **spacing** and set Slice spacing. Check the feasible maximum for the current thickness. |
+| Change slice quantity | Under **The Slabs**, choose **count** or **spacing** for set A. Set B has its own controls when interlocking is enabled. Check the feasible maximum for the current thickness. |
 | Omit layers | Use one-based numbers such as `2,5-7` in the relevant omission field. Original part numbers remain identifiable. |
-| Align a stacked model | Enable **Connect slices with dowel holes** to reveal Dowel diameter. Inspect highlighted islands and hole placement before cutting. |
-| Make interlocking ribs | Enable **Interlock with a second slice direction**. Set its distribution, rotations and omissions independently. Dowel controls for stacked slices disappear. Keep the directions nonparallel. |
+| Align a stacked model | In **The Slabs**, enable **Connect slices with dowel holes** to reveal Dowel diameter. Inspect highlighted islands and hole placement before cutting. |
+| Make interlocking ribs | In **The Slabs**, enable **Interlock with a second slice direction**. Set its distribution, rotations and omissions independently. Dowel controls for stacked slices disappear. Keep the directions nonparallel. |
 | Inspect assembly | Under **Assembly**, leave **Assembly preview step** at 0 for all parts. Increase it to reveal the sequence. Run still includes every retained part. |
 
 ## Export and assemble
@@ -157,8 +159,8 @@ If the source disappeared, restore it or enter another valid body name and gener
 
 | Choice | Example with prefix `sample` |
 |---|---|
-| Separate or combined DXF | `sample-sheet-001.dxf` or `sample-all-sheets.dxf` |
-| ZIP of separate DXFs | `sample.zip` |
+| Combined DXF with all sheets | `sample-all-sheets.dxf` |
+| ZIP of separate DXFs | `sample.zip` with one DXF per sheet |
 | Layout preview | `sample-layout.svg` |
 | PDF or EPS | `sample-all-sheets.pdf` or `sample-sheet-001.eps` |
 | Printable guide | `sample-assembly.html` |
@@ -172,7 +174,7 @@ If the source disappeared, restore it or enter another valid body name and gener
 | Width, thickness or other values are hidden or locked | Clear the complete fabrication preset first. Select Custom stock or Custom material to edit individual values. |
 | Two similar names are listed | They are separate saved records. Compare the category, kerf and limits. Rename a record to distinguish it. |
 | The new name field is missing | Choose Rename profile or Duplicate profile, or set If name exists to Rename when saving or importing. |
-| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.55 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
+| The stock fields still require 400 mm or Sheet sizing is missing | Install the current ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
 | Run stops after changing stock size | Read the note under Sheet edge margin and scroll up for the exact error. Check the part size against the sheet minus two margins and review both rotation permissions. |
 | No replacement checkbox appears | Select Replace previous. If unavailable, the source or ownership could not be verified. Generate as new. |
 | The plugin refuses to write files | Check Messages, review warnings, permissions and the chosen folder. If a transfer failed midway, review completed and missing files by part and retry with a new prefix. |

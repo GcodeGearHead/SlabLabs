@@ -1494,22 +1494,14 @@ impl JointRules {
                 vec!["Butt"]
             }
         };
-        let requested = if choice == "Automatic" {
-            p["preferred_joint"].as_str().unwrap_or("")
-        } else {
-            choice
-        };
         if let Some(name) = ["Finger", "Puzzle", "Butt"]
             .into_iter()
-            .find(|&j| j == requested)
+            .find(|&j| j == choice)
         {
-            let allowed = unknown || order.contains(&name);
-            if choice != "Automatic" {
-                order.clear()
-            }
-            if allowed {
-                order.retain(|&j| j != name);
-                order.insert(0, name)
+            if unknown {
+                order = vec![name];
+            } else {
+                order.retain(|&j| j == name);
             }
         } else if choice != "Automatic" {
             return Err(invalid(

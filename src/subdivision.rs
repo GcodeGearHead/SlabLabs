@@ -29,7 +29,11 @@ pub(super) struct Plan {
     pub fitted: Vec<DxfPart>,
 }
 impl Plan {
-    pub fn prepare(&mut self, p: &Value) -> Result<Vec<Value>, PluginError> {
+    pub fn prepare(
+        &mut self,
+        p: &Value,
+        guide_only: &mut std::collections::BTreeMap<String, DxfPart>,
+    ) -> Result<Vec<Value>, PluginError> {
         let profiles = self
             .pieces
             .iter()
@@ -75,7 +79,8 @@ impl Plan {
                 v
             };
             let mut arrows = false;
-            if arrow_requested {
+            let show_guide = s.joint == "Butt" && p["export_assembly"] == true;
+            if arrow_requested || show_guide {
                 let clearance = number(p, "minimum_clearance_mm", 0.)?.max(0.5);
                 let station = (1..20).map(|k| s.length * k as f64 / 20.).find(|&t| {
                     (0..2).all(|side| {
@@ -96,10 +101,18 @@ impl Plan {
                 });
                 if let Some(t) = station {
                     for side in 0..2 {
+                        let piece = &mut self.pieces[i + side];
+                        let target = if arrow_requested {
+                            piece
+                        } else {
+                            guide_only
+                                .entry(piece.label.clone())
+                                .or_insert_with(|| piece.clone())
+                        };
                         let [x, y] = point(side, 2., t);
                         for (d, b) in [(6., 0.), (3.5, -1.), (3.5, 1.)] {
                             let [u, v] = point(side, d, t + b);
-                            self.pieces[i + side].entities.push(DxfEntity {
+                            target.entities.push(DxfEntity {
                                 kind: "LINE".into(),
                                 layer: "ENGRAVE_GUIDES".into(),
                                 pairs: vec![
@@ -112,7 +125,9 @@ impl Plan {
                         }
                         let mut half = [1.5; 2];
                         half[axis] = 2.5;
-                        occupied[i + side].push((point(side, 4., t), half));
+                        if arrow_requested {
+                            occupied[i + side].push((point(side, 4., t), half));
+                        }
                     }
                     arrows = true;
                 }
@@ -156,12 +171,10 @@ impl Plan {
                 "seam override"
             } else if p["split_joint"].as_str().is_some_and(|j| j != "Automatic") {
                 "job choice"
-            } else if p["preferred_joint"] == s.joint {
-                "material preference"
             } else {
                 "feasible material ranking"
             };
-            let warning = if arrow_requested && !arrows {
+            let warning = if (arrow_requested || show_guide) && !arrows {
                 "Both arrows omitted. No clear shared station."
             } else {
                 ""
@@ -182,7 +195,7 @@ impl Plan {
             if s.joint == "Butt" {
                 detail.push_str(" Straight joint. Bonding, support or a jig may be needed.")
             }
-            out.push(json!({"id":s.id,"parent":s.id.rsplit_once("-J").unwrap().0,"joint":s.joint,"axis":axis,"length_mm":s.length,"at_mm":s.at,"pieces":sides.map(|v|v.label.as_str()),"sizes_mm":dims,"reason":reason,"arrows":arrows,"warning":warning,"detail":detail,"review":self.review}));
+            out.push(json!({"id":s.id,"parent":s.id.rsplit_once("-J").unwrap().0,"joint":s.joint,"axis":axis,"length_mm":s.length,"at_mm":s.at,"pieces":sides.map(|v|v.label.as_str()),"sizes_mm":dims,"reason":reason,"arrows":arrows && arrow_requested,"guide_arrows":arrows,"warning":warning,"detail":detail,"review":self.review}));
         }
         Ok(out)
     }

@@ -1,10 +1,17 @@
 # Roadmap
 
-## Available in 0.6.55
+## Available in 0.6.58
 
-The [0.6.55 package](dist/slablabs.zip) includes fixed-stock splitting, 3D assembly steps and printable arrow locations. Fabrication presets use v4. Material and stock profiles remain v3. Physical joint trials and Phase 11C comparisons remain open.
+The [0.6.58 package](dist/slablabs.zip) puts sizing in Setup and both slice sets and dowels in The Slabs. Advanced starts collapsed. Leave Laser-Cut checked for the available tools. CNC is a placeholder. The dialog offers one combined DXF or a ZIP of separate sheets. Direct per-sheet export remains available to scripts. See [dialog checks](tests/README.md#0658-dialog-checks).
 
-The maintainer passed the [desktop split checks](tests/split-planning.md#desktop-results). All 60 Rust tests passed. SolidCraft CLI 0.75.0 accepted the package and passed 87 of 95 cases. The [eight existing failures](tests/split-planning.md#known-limitations) affect angled Cat sections and concave sections with splines.
+The maintainer reviewed the 0.6.58 layout and passed A and C on 0.6.56. [Test B](tests/follow-assembly-steps.md#desktop-retest) remains open. Build 0.6.57 clarifies where to enter zero and labels fit warnings explicitly.
+
+### Export repairs
+
+All 65 Rust tests passed. SolidCraft CLI 0.75.0 passed 90 of 98 cases on 0.6.58. Track these two issues against the original fixtures. Keep invalid cuts blocked until the geometry is verified.
+
+- [ ] **Angled Cat sections** — Trace the A-4.4 and B-4.3 contours from section extraction through sheet assembly. Distinguish missing edges, degenerate loops and unmatched endpoints. Rebuild invalid islands from the source section within existing tolerances. Require closed cuts and the full island inventory in cat-y20, cat-y20-set2 and cat-y20-vector across DXF and PDF.
+- [ ] **Spline conversion** — Inspect the spline data returned by the host. Convert supported sections to bounded-error segments, preserving holes, orientation and units. Verify dimensions, closed paths and sheet inventory on concave-x8, concave-y20, concave-contour-nesting, concave-hollow-y32-z90 and concave-hollow-z90. Retain a clear refusal for unsupported geometry.
 
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
@@ -57,7 +64,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] In Automatic mode, check allowed orientations and grow stock only as needed for every part plus margins.
 - [x] Confirm 0.6.51 fixed-stock hints remain visible with Manufacturing expanded and the general error offscreen.
 - [x] Plan optional split joints for oversized fixed-stock parts and verify compensated bounds before nesting.
-- [ ] Complete the Phase 11C stock comparisons and guide checks, then record physical trials separately.
+- [x] Compare stock usage, calibrated joint paths and printed guides against the assembly map.
+- [ ] Repeat the desktop interference check and record physical trials separately.
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
 - [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
 - [x] Place cut contours, openings/dowel holes, and non-cutting guides on separate DXF layers.
@@ -166,7 +174,7 @@ handling, cancellation checkpoints, a host-call reserve and bounded section repa
 See [tolerance evidence](tests/tolerances.md) for thresholds and pending desktop and
 physical checks.
 
-The packaged ZIP includes changes through 0.6.55. Physical dry fits remain pending.
+The packaged ZIP includes changes through 0.6.58. Physical dry fits remain pending.
 
 - [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.
 
@@ -227,7 +235,7 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
 
 3. **Slicing and construction algorithms**
    - **Complete:** Single-direction stacked slices and two-direction interlocked half-lap slices.
-   - **Planned:** Radial slices around an arbitrary vertical axis, curved slices, folded panels, and angled 3D slices.
+   - **Planned:** Radial slices under The Slabs around an arbitrary vertical axis, curved slices, folded panels, and angled 3D slices.
 
 4. **Slice manipulation and structural analysis**
    - **Partial:** Numeric Euler controls, count/spacing settings, preview, and omission by 1-based slice number/range are available. A draggable viewport gizmo, reordering, and arbitrary individual slice editing are not.
