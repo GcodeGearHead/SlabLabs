@@ -1063,6 +1063,77 @@ fn transfer_outputs(
     Ok(())
 }
 
+fn split_stage(steps: &[Value], step: usize) -> (usize, Vec<&str>) {
+    let started = &steps[..step.min(steps.len())];
+    let completed = started.iter().filter(|s| s["parent"].is_null()).count();
+    let Some(parent) = started.last().and_then(|s| s["parent"].as_str()) else {
+        return (completed, vec![]);
+    };
+    let children = started
+        .iter()
+        .filter(|s| s["parent"] == parent)
+        .filter_map(|s| s["part"].as_str())
+        .collect();
+    (completed, children)
+}
+
+fn preview_piece(
+    piece: &DxfPart,
+    family: interlock::Family,
+    station: f64,
+    thickness: f64,
+    current: bool,
+) -> Result<(), PluginError> {
+    let name = regeneration::label(format!("Assembly {}", piece.label));
+    let sketch = format!("{name} Profile");
+    let origin = family.normal.map(|x| x * station);
+    run_json(
+        "sketch.create",
+        json!({"plane":{"origin":origin,"x_dir":family.axes.0,"y_dir":family.axes.1},"name":sketch}),
+    )?;
+    // The part is already in its original section frame. Cancel the DXF writer's sheet translation.
+    let mut sheet = PackSheet::default();
+    sheet.placements.push(Placement {
+        x: piece.min_x,
+        y: piece.min_y,
+        rotate: false,
+        part: piece.clone(),
+    });
+    let dxf = single_sheet_dxf(&sheet, 1, 1, None, SheetDxfContent::Cut);
+    let extrusion = (|| {
+        run_json(
+            "sketch.insert_dxf",
+            json!({"text":dxf,"fixed":false,"group":false}),
+        )?;
+        let profiles = if piece.entities.iter().any(|e| e.layer == "HOLES") {
+            let detail = run_json("sketch.inspect", json!({"sketch":sketch}))?;
+            json!(material_profile_indices(&detail)?)
+        } else {
+            json!("all")
+        };
+        run_json(
+            "solid.extrude",
+            json!({"sketch":sketch,"profiles":profiles,"distance":thickness,
+            "direction":"symmetric","operation":"new","name":name,"body_name":name}),
+        )
+    })()
+    .inspect_err(|_| cancel_sketch())?;
+    let bodies = extrusion["created_bodies"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+        .cloned()
+        .unwrap_or_else(|| vec![json!(name)]);
+    run_json(
+        "browser.visibility",
+        json!({"visible":false,"items":[sketch]}),
+    )?;
+    run_json(
+        "appearance.assign",
+        json!({"bodies":bodies,"color":if current{"#009b91"}else{"#90a4bc"},"name":format!("Preview {}",piece.label)}),
+    )?;
+    Ok(())
+}
+
 fn run_stack(params: &Value) -> Result<String, PluginError> {
     HOST_CALLS.set(0);
     validate_inputs(params)?;
@@ -2018,6 +2089,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     } else {
         None
     };
+    let mut preview_parts = std::collections::BTreeMap::new();
     let mut split_reports: Vec<Value> = Vec::new();
     let selected = integer(params, "split_seam", 1)?.max(1);
     let choice = params["split_override"].as_str().unwrap_or("Use job");
@@ -2157,6 +2229,20 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                                 alternatives.push(note);
                             }
                             reports[local - 1]["alternatives"] = json!(alternatives);
+                        }
+                        if preview && preview_step > 0 {
+                            let family = if set_index == 'A' {
+                                family1
+                            } else {
+                                family2.unwrap_or(family1)
+                            };
+                            for (leaf, mut fitted) in proposal.pieces.iter().zip(proposal.fitted) {
+                                fitted.label = leaf.label.clone();
+                                preview_parts.insert(
+                                    leaf.label.clone(),
+                                    (fitted, family, slice.plane_offset_mm),
+                                );
+                            }
                         }
                         split_reports.extend(reports);
                         fitted_areas.remove(&parent.label);
@@ -2338,11 +2424,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     if preview && !split_reports.is_empty() {
         if preview_step > 0 {
             let steps = run_result["assembly_map"].as_array().unwrap();
-            let visible = steps
-                .iter()
-                .take(preview_step)
-                .filter(|s| s["parent"].is_null())
-                .count();
+            let (visible, children) = split_stage(steps, preview_step);
             let shown: std::collections::HashSet<_> = plan
                 .iter()
                 .take(visible)
@@ -2357,54 +2439,61 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             if !hide.is_empty() {
                 run_json("browser.visibility", json!({"items":hide,"visible":false}))?;
             }
-            let n = steps.len();
+            for (i, id) in children.iter().enumerate() {
+                let (piece, family, station) = preview_parts.get(*id).ok_or_else(|| {
+                    invalid(
+                        "assembly_step",
+                        "Missing child profile for the current step.",
+                    )
+                })?;
+                preview_piece(piece, *family, *station, thickness, i + 1 == children.len())?;
+            }
             let labels = plan
                 .iter()
                 .take(visible)
-                .map(|p| &p.label)
+                .map(|p| p.label.as_str())
+                .chain(children)
                 .collect::<Vec<_>>();
+            let labels = json!(labels);
+            let n = steps.len();
             let a = run_result.get_mut("assembly").unwrap();
             a["total_parts"] = json!(n);
             a["current_part"] = a["current_step"]["part"].clone();
-            a["visible_parts"] = json!(labels);
-        }
-        let current = &run_result["assembly"]["current_step"];
-        let step_pair = split_reports.iter().find(|r| {
-            current["join"] == r["id"]
-                || (current["join"].is_null() && current["part"] == r["pieces"][0])
-        });
-        let seam = step_pair.unwrap_or(&split_reports[selected - 1]);
-        let horizontal = seam["axis"] == 1;
-        let ids = &seam["pieces"];
-        let mut pair = PackSheet::default();
-        let mut w = 5_f64;
-        let mut h = 5_f64;
-        for id in ids.as_array().unwrap() {
-            let part = sheets
-                .iter()
-                .flat_map(|sh| &sh.placements)
-                .find(|p| id == &p.part.label)
-                .ok_or_else(|| invalid("split_seam", "Missing mate in nested inventory."))?
-                .part
-                .clone();
-            let (x, y) = placement_size(&part, false);
-            pair.placements.push(Placement {
-                part,
-                x: if horizontal { 5. } else { w },
-                y: if horizontal { h } else { 5. },
-                rotate: false,
-            });
-            if horizontal {
-                h += y + 5.;
-                w = w.max(x + 10.);
-            } else {
-                w += x + 5.;
-                h = h.max(y + 10.);
+            a["visible_parts"] = labels;
+        } else {
+            let seam = &split_reports[selected - 1];
+            let horizontal = seam["axis"] == 1;
+            let ids = &seam["pieces"];
+            let mut pair = PackSheet::default();
+            let mut w = 5_f64;
+            let mut h = 5_f64;
+            for id in ids.as_array().unwrap() {
+                let part = sheets
+                    .iter()
+                    .flat_map(|sh| &sh.placements)
+                    .find(|p| id == &p.part.label)
+                    .ok_or_else(|| invalid("split_seam", "Missing mate in nested inventory."))?
+                    .part
+                    .clone();
+                let (x, y) = placement_size(&part, false);
+                pair.placements.push(Placement {
+                    part,
+                    x: if horizontal { 5. } else { w },
+                    y: if horizontal { h } else { 5. },
+                    rotate: false,
+                });
+                if horizontal {
+                    h += y + 5.;
+                    w = w.max(x + 10.);
+                } else {
+                    w += x + 5.;
+                    h = h.max(y + 10.);
+                }
             }
+            let pair = [pair];
+            let preview_layout = sheet_export::Layout::new(&pair, w, h)?;
+            create_nested_sheet_layout(&preview_layout, &[None], w * h, w, min, max)?;
         }
-        let pair = [pair];
-        let preview_layout = sheet_export::Layout::new(&pair, w, h)?;
-        create_nested_sheet_layout(&preview_layout, &[None], w * h, w, min, max)?;
         commands::run("view.fit", "{}")?;
     }
     if preview {
@@ -4960,6 +5049,25 @@ fn stock_hint(p: &Value, min: [f64; 3], max: [f64; 3]) -> Option<String> {
         let kerf = path_kerf(p).ok()?;
         let (w, h) = (w + kerf, h + kerf);
         if !fits_stock(w, h, width, height, rotation) {
+            if p["split_parts"] == true {
+                let spans_both = if rotation {
+                    w.min(h) > width.max(height)
+                } else {
+                    w > width && h > height
+                };
+                let note = if spans_both {
+                    "Both spans exceed usable stock. Parallel seams need one span to fit. Try larger stock or another slice angle."
+                } else {
+                    "Preview checks seams and actual piece sizes."
+                };
+                return Some(format!(
+                    "Splitting enabled. Set {set} estimate {} × {} mm, usable {} × {} mm. {note}",
+                    stock_mm(w),
+                    stock_mm(h),
+                    stock_mm(width),
+                    stock_mm(height)
+                ));
+            }
             return Some(format!(
                 "Check fixed stock. Set {set} estimate {} × {} mm exceeds {} × {} mm usable. Rotation {status}. {} Run checks actual parts.",
                 stock_mm(w),

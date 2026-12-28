@@ -1,10 +1,10 @@
 # Roadmap
 
-## Available in 0.6.54
+## Available in 0.6.55
 
-The [0.6.54 package](dist/slablabs.zip) adds [split preview, fabrication and assembly](tests/split-planning.md), plus v4 presets. Material and stock profiles remain v3. Desktop review, physical fit and Phase 11C comparisons remain open.
+The [0.6.55 package](dist/slablabs.zip) includes fixed-stock splitting, 3D assembly steps and printable arrow locations. Fabrication presets use v4. Material and stock profiles remain v3. Physical joint trials and Phase 11C comparisons remain open.
 
-The 0.6.52 build passed package inspection and all 83 host cases on SolidCraft CLI 0.68.0 with a 5,000-call ceiling. All 44 Rust tests passed. See the [assembly review](tests/follow-assembly-steps.md), [sheet measurements](tests/lay-out-sheets.md), [interlocking results](tests/generate-parts.md) and [stacked slicing results](tests/prepare-a-model.md). Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
+The maintainer passed the [desktop split checks](tests/split-planning.md#desktop-results). All 60 Rust tests passed. SolidCraft CLI 0.75.0 accepted the package and passed 87 of 95 cases. The [eight existing failures](tests/split-planning.md#known-limitations) affect angled Cat sections and concave sections with splines.
 
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
@@ -114,7 +114,9 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 ## Completed
 
-**0.6.54 implemented, pending release.** Fixed-stock splitting now includes numbered mate preview, job and seam choices, separate DXF guide layers, split inventory, assembly steps and v4 presets. [Validation status](tests/split-planning.md).
+**0.6.55** — Preview fitted pieces in 3D before inserting the assembled parent. Printed Butt alignment arrows match the rotated DXF marks. Fixed-stock guidance recognises when splitting is enabled. [Verification results](tests/split-planning.md).
+
+**0.6.54 changes included in 0.6.55.** Fixed-stock splitting now includes numbered mate preview, job and seam choices, separate DXF guide layers, split inventory, assembly steps and v4 presets. [Validation status](tests/split-planning.md).
 
 **0.6.52 released.** Added SlabLabs and External compensation, projected slot widths, fitted solids and stock checks on offset paths.
 
@@ -164,8 +166,7 @@ handling, cancellation checkpoints, a host-call reserve and bounded section repa
 See [tolerance evidence](tests/tolerances.md) for thresholds and pending desktop and
 physical checks.
 
-The packaged ZIP includes changes through 0.6.54. A tagged release and
-physical dry fits are pending.
+The packaged ZIP includes changes through 0.6.55. Physical dry fits remain pending.
 
 - [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.
 

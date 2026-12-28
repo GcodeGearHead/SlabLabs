@@ -1,6 +1,6 @@
 # SlabLabs How To Manual
 
-For SlabLabs 0.6.54 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
+For SlabLabs 0.6.55 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
 
 [First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
 
@@ -41,7 +41,7 @@ This example uses a sample called **6mm Birch**. Enter measured values for your 
 
 Cut normal to the DXF face. For angled joints, SlabLabs projects the mating edges at both faces onto the sketch and keeps the widest limits before applying fit. Recheck stock margins after changing kerf.
 
-**Upgrading to 0.6.54** — Your v3 materials and stock remain available. Recreate fabrication presets in v4 and export fresh copies. Older presets cannot be imported. Split job settings transfer with the preset. The selected preview seam, overrides and review approval stay local.
+**Upgrading from 0.6.52 or earlier to 0.6.55** — Your v3 materials and stock remain available. Recreate fabrication presets in v4 and export fresh copies. Older presets cannot be imported. Split job settings transfer with the preset. The selected preview seam, overrides and review approval stay local.
 
 The built-in choices marked **thickness only** set one dimension. Select the named material to load its kerf, fit, rotation, category and limits together. If two similar names appear, compare their settings before renaming or deleting either.
 
@@ -76,9 +76,9 @@ For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock needs splitti
 
 4. Set **Assembly preview step** to 0. Check the pair beside the model and read **Messages** for joint choice, dimensions and alternatives. **Preview seam number** selects a pair across the job. Turn on **List all seams in Messages** for the numbered list. For example, A-1-S1 and A-1-S2 share A-1-J1. A coordinate of 0 mm can be the centre of a section.
 5. Use **Override selected seam** for a different joint on the current pair. Return to **Use job** to remove it. Changing the seam number or source geometry resets the override. Recheck all piece sizes and sheet assignments after edits. Reduce the model, change the joint or increase the stock if the planner stops.
-6. For Butt, optionally enable **Butt alignment arrows**. In DXF, assign **ENGRAVE_GUIDES** to an engraving operation only if wanted. Both arrows are omitted if there is no clear shared position. **SEAM_IDS** and **GUIDE** are identification layers. Only **OUTLINE** and **HOLES** are cut geometry.
+6. For Butt, optionally enable **Butt alignment arrows**. In DXF, assign **ENGRAVE_GUIDES** to an engraving operation only if wanted. The printed guide shows each arrow in orange at its DXF position after turning the piece into assembly orientation. The assembled parent shows both marks. If there is no clear shared position, both marks are omitted. **SEAM_IDS** and **GUIDE** are identification layers. Only **OUTLINE** and **HOLES** are cut geometry.
 7. For files, choose the output formats and **Printable assembly guide** if required. Inspect the preview and Messages, then tick **I acknowledge these warnings** under **Export** before Run. Without acknowledgement the editable layout can still be created, but files are withheld. A changed revision needs another review. Critical errors always block files.
-8. In the guide, locate each piece by sheet and turn angle. Join children on the bench before placing the assembled parent. For insertion checks without a printable guide, select **Check insertion paths**. Stop on a seating warning and check fit on scrap. The sliced model represents assembled parents. The sheet sketches carry the separate cut pieces.
+8. Increase **Assembly preview step** from 1. For a two-piece split, step 1 shows S1, step 2 shows S1 and S2 together, and step 3 shows the assembled parent. The current child is teal and earlier children are blue-grey. These temporary bodies use the fitted dimensions before kerf compensation. Run still produces the complete job. In the guide, locate each piece by sheet and turn angle. Join children on the bench before placing the assembled parent. For insertion checks without a printable guide, select **Check insertion paths**. Stop on a seating warning and check fit on scrap. The sliced model represents assembled parents. The sheet sketches carry the separate cut pieces.
 
 Use the [worked example](tests/split-planning.md) to check dimensions and the [3 mm calibration assets](assets/calibration/README.md) to test physical fit independently. No trial data entry is required.
 
@@ -172,7 +172,7 @@ If the source disappeared, restore it or enter another valid body name and gener
 | Width, thickness or other values are hidden or locked | Clear the complete fabrication preset first. Select Custom stock or Custom material to edit individual values. |
 | Two similar names are listed | They are separate saved records. Compare the category, kerf and limits. Rename a record to distinguish it. |
 | The new name field is missing | Choose Rename profile or Duplicate profile, or set If name exists to Rename when saving or importing. |
-| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.54 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
+| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.55 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
 | Run stops after changing stock size | Read the note under Sheet edge margin and scroll up for the exact error. Check the part size against the sheet minus two margins and review both rotation permissions. |
 | No replacement checkbox appears | Select Replace previous. If unavailable, the source or ownership could not be verified. Generate as new. |
 | The plugin refuses to write files | Check Messages, review warnings, permissions and the chosen folder. If a transfer failed midway, review completed and missing files by part and retry with a new prefix. |

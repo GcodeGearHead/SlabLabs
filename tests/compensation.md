@@ -1,6 +1,6 @@
 # Phase 10B manufacturing checks
 
-For 0.6.54 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
+For 0.6.55 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
 
 Use the 100 × 80 × 60 mm reference box, 3 mm stock, 0.20 mm kerf and +0.10 mm fit. Measure DXF path coordinates to 0.001 mm and check the uncompensated 100 mm edge to ±0.1 mm. Keep all tool offsets off while measuring.
 

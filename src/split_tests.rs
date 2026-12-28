@@ -272,3 +272,39 @@ fn override_revision_follows_source_and_seam() {
     cfg.override_joint(1, "Puzzle").unwrap();
     assert!(cfg.plan(&panel(100., 60.), 2048).is_err());
 }
+
+#[test]
+fn split_preview_shows_only_started_children() {
+    let steps = json!([{"part":"A-1"},{"part":"A-2.1-S1","parent":"A-2.1"},{"part":"A-2.1-S2","parent":"A-2.1"},{"part":"A-2.1","children":["A-2.1-S1","A-2.1-S2"]}]);
+    let steps = steps.as_array().unwrap();
+    assert_eq!(split_stage(steps, 1), (1, vec![]));
+    assert_eq!(split_stage(steps, 2), (1, vec!["A-2.1-S1"]));
+    assert_eq!(split_stage(steps, 3), (1, vec!["A-2.1-S1", "A-2.1-S2"]));
+    assert_eq!(split_stage(steps, 4), (2, vec![]));
+    assert_eq!(split_stage(steps, 50), (2, vec![]));
+}
+
+#[test]
+fn split_guide_draws_real_engraving_strokes() {
+    let mut p = job("Butt");
+    p["split_alignment_arrows"] = json!(true);
+    let mut plan = run(&panel(100., 60.), &p, 500).unwrap();
+    plan.prepare(&p).unwrap();
+    let mut svg = String::new();
+    assembly::draw_arrows(&mut svg, plan.pieces.iter());
+    assert_eq!(svg.matches("class='alignment'").count(), 2);
+    assert!(svg.contains("M48.000 ") && svg.contains("L44.000 "));
+    assert!(svg.contains("M52.000 ") && svg.contains("L56.000 "));
+    let blank = panel(100., 60.);
+    let mut other = String::new();
+    assembly::draw_arrows(&mut other, [&blank]);
+    assert!(other.is_empty());
+}
+
+#[test]
+fn stock_hint_accounts_for_enabled_splitting() {
+    let p = json!({"sheet_sizing":"Fixed","sheet_width_mm":80,"sheet_height_mm":80,"sheet_margin_mm":5,"split_parts":true,"rotation_x_deg":90,"rotation_z_deg":0});
+    let hint = stock_hint(&p, [0.; 3], [100., 80., 60.]).unwrap();
+    assert!(!hint.contains("Enable splitting"));
+    assert!(hint.contains("Splitting enabled"));
+}

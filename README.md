@@ -16,7 +16,7 @@ Start with the **[How To Manual](HOW_TO.md)**. It walks through the first run, [
 
 ## Project status
 
-**SlabLabs 0.6.54** adds [oversized part splitting](HOW_TO.md#split-an-oversized-part) for fixed stock. Preview numbered Butt, Finger and Puzzle joints, nest the pieces and follow the assembly guide. Recreate fabrication presets in v4. Material and stock records remain v3. See [test results and limitations](tests/split-planning.md), [compensation checks](tests/compensation.md) and [release notes](RELEASE_NOTES.md).
+**SlabLabs 0.6.55** shows fitted 3D pieces in numbered assembly steps and marks alignment arrows in the guide. It includes [oversized part splitting](HOW_TO.md#split-an-oversized-part) for fixed stock. Preview numbered Butt, Finger and Puzzle joints, nest the pieces and follow the assembly guide. When upgrading from 0.6.52, recreate fabrication presets in v4. Material and stock records remain v3. See [test results and limitations](tests/split-planning.md), [compensation checks](tests/compensation.md) and [release notes](RELEASE_NOTES.md).
 
 - Choose [Fixed or Automatic sheet sizing](HOW_TO.md#choose-sheet-sizing) under **Manufacturing**. Fixed keeps the dimensions you enter. Automatic tries permitted rotations before enlarging the sheet.
 - Reuse [materials, stock and fabrication presets](Functionality.md#saved-profiles). Save a profile in SolidCraft or export a separate JSON file.
@@ -33,7 +33,7 @@ The manifest requires SolidCraft 0.55.0 or later. All 44 Rust tests and 83 Solid
 
 **Upgrading an existing installation?** Install the new ZIP in SolidCraft even if you have already updated the repository. Verify that **Manufacturing → Sheet sizing** offers **Automatic** and **Fixed**. A 400 mm minimum tooltip indicates an older build.
 
-1. Download the [SlabLabs 0.6.54 package](dist/slablabs.zip).
+1. Download the [SlabLabs 0.6.55 package](https://github.com/GcodeGearHead/SlabLabs/releases/download/v0.6.55/slablabs.zip).
 2. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
 3. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and review the requested permissions. The file-command grant creates editable sheet sketches. Select separate folders for read-only `imports` and write-only `exports`. SolidCraft stores explicitly saved profiles in your user settings. Design storage tracks the most recent generated components. Replacement uses component deletion only when confirmed.
 

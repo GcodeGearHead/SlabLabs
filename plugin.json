@@ -1,7 +1,7 @@
 {
   "id": "slablabs",
   "name": "SlabLabs",
-  "version": "0.6.54",
+  "version": "0.6.55",
   "description": "Creates stacked or interlocked slices from a solid or mesh and nests their cut profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1", "user-storage@0.1", "storage@0.1"],

@@ -1,18 +1,26 @@
-# SlabLabs 0.6.54 (pending release)
+# SlabLabs 0.6.55
 
-SlabLabs can now split oversized sections across fixed sheets and carry the pieces through nesting, export and assembly.
+Split oversized slices across fixed sheets and follow each piece from the cutting layout to the assembled model.
 
-- Preview numbered Butt, Finger and Puzzle joints, inspect alternatives and override the selected seam.
-- Nest up to ten pieces per original island. Automatic stock sizing continues to grow the sheet without splitting.
-- Match piece and seam IDs across DXFs and the assembly guide. Optional paired Butt arrows use the separate ENGRAVE_GUIDES layer.
-- Join pieces before inserting their parent. Puzzle joints seat perpendicular to the sheet face.
-- Review split jobs before exporting. Changes to the design or fabrication settings require a fresh review.
+### What’s new since v0.6.52
 
-**Upgrading** — Recreate fabrication presets in v4. Existing v3 material and stock records remain supported.
+- Choose Butt, Finger or Puzzle joints, or let SlabLabs select a feasible joint for the material. Preview numbered pairs and override a selected seam.
+- Nest up to ten pieces per original island. Automatic stock sizing still grows the sheet without splitting.
+- Step through assembly in 3D. Each piece appears in place before the completed parent is inserted.
+- Match the orange arrows in the printable guide to the optional Butt alignment marks on the DXF `ENGRAVE_GUIDES` layer. Piece and seam IDs link the guide to the sheets.
+- Review split jobs before export. Changing the design or fabrication settings clears approval.
 
-**Known limitations** — SolidCraft CLI 0.75.0 still reports invalid paths in three angled Cat cases and unsupported splines in five concave cases. Check the preview and test-fit scrap before cutting. Interactive desktop and physical joint validation remain pending.
+### Install and upgrade
 
-See [How To](https://github.com/GcodeGearHead/SlabLabs/blob/main/HOW_TO.md#split-an-oversized-part) and [calibration assets](https://github.com/GcodeGearHead/SlabLabs/tree/main/assets/calibration).
+Download **slablabs.zip** from Assets and install it through **SolidCraft → Preferences → Plugins**. Recreate fabrication presets in v4. Existing v3 material and stock records remain available.
+
+### Validation and limitations
+
+Desktop checks passed for joint selection, alignment marks and numbered assembly steps. All 60 Rust tests and 87 of 95 SolidCraft CLI cases passed. The eight existing failures on CLI 0.75.0 involve open paths on angled Cat sections and unsupported spline sections on concave models.
+
+Splitting uses parallel seams. If neither span fits the usable sheet, choose larger stock or change the slice angle. Check joint fit on scrap before cutting a full job.
+
+[How to split a part](https://github.com/GcodeGearHead/SlabLabs/blob/v0.6.55/HOW_TO.md#split-an-oversized-part) · [Calibration files](https://github.com/GcodeGearHead/SlabLabs/tree/v0.6.55/assets/calibration) · [Test results](https://github.com/GcodeGearHead/SlabLabs/blob/v0.6.55/tests/split-planning.md)
 
 # SlabLabs 0.6.52
 
