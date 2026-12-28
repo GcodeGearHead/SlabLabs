@@ -228,7 +228,42 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn diagram(part: &Part, profile: &SliceProfile, below: &[&SliceProfile]) -> String {
+pub(super) fn draw_arrows<'a>(svg: &mut String, pieces: impl IntoIterator<Item = &'a DxfPart>) {
+    for piece in pieces {
+        let lines = piece
+            .entities
+            .iter()
+            .filter(|e| e.layer == "ENGRAVE_GUIDES" && e.kind == "LINE");
+        let Ok(edges) = boundary_segments(lines) else {
+            continue;
+        };
+        if edges.is_empty() {
+            continue;
+        }
+        write!(svg,"<path class='alignment' stroke='#ce4a00' stroke-width='0.55' stroke-linecap='round' d='").unwrap();
+        for edge in edges {
+            write!(
+                svg,
+                "M{:.3} {:.3}L{:.3} {:.3}",
+                edge.a[0], -edge.a[1], edge.b[0], -edge.b[1]
+            )
+            .unwrap();
+        }
+        write!(
+            svg,
+            "'><title>Alignment marks on {}</title></path>",
+            escape(&piece.label)
+        )
+        .unwrap();
+    }
+}
+
+fn diagram<'a>(
+    part: &Part,
+    profile: &SliceProfile,
+    below: &[&SliceProfile],
+    pieces: impl IntoIterator<Item = &'a DxfPart>,
+) -> String {
     let mut bounds = [profile.min_x, profile.min_y, profile.max_x, profile.max_y];
     for p in below {
         bounds = [
@@ -268,6 +303,7 @@ fn diagram(part: &Part, profile: &SliceProfile, below: &[&SliceProfile]) -> Stri
     for (i, (mate, [x, y])) in part.roots.iter().enumerate() {
         write!(svg,"<g fill='#ae4513'><title>Slot for {mate}</title><circle cx='{x}' cy='{}' r='{}'/><text x='{x}' y='{}' font-size='{}' text-anchor='middle' fill='white'>{}</text></g>",-y,pad*0.82,-y+pad*0.35,pad*1.05,i+1).unwrap();
     }
+    draw_arrows(&mut svg, pieces);
     svg.push_str("</svg>");
     svg
 }
@@ -349,6 +385,16 @@ pub(super) fn guide_steps(
     if let Some(d) = rod {
         write!(html,"<p>Use {d:.2} mm dowels. Match the holes shown in each outline and slide the layer onto its matching rods. Support pieces without registration holes separately.</p>").unwrap();
     }
+    let marked: BTreeMap<_, _> = sheets
+        .iter()
+        .flat_map(|sheet| &sheet.placements)
+        .map(|p| &p.part)
+        .filter(|p| p.entities.iter().any(|e| e.layer == "ENGRAVE_GUIDES"))
+        .map(|p| (p.label.as_str(), p))
+        .collect();
+    if !marked.is_empty() {
+        html.push_str("<p><strong>Orange arrows</strong> show the optional alignment marks on the labeled face. Turn each part as indicated, then line up the opposing arrow tips at the seam.</p>");
+    }
     let mut stock = BTreeMap::new();
     for (s, sheet) in sheets.iter().enumerate() {
         for p in &sheet.placements {
@@ -410,12 +456,15 @@ pub(super) fn guide_steps(
                     )
                 }
             }
+            if marked.contains_key(piece) {
+                html.push_str("<small>Orange arrows · Match across the seam</small>");
+            }
             if let Some(w) = child["warning"].as_str() {
                 write!(html, "<aside>Stop · {}</aside>", escape(w)).unwrap()
             }
             html.push_str("</section>");
             if let Some((_, _, Some(shape))) = stock.get(piece) {
-                html.push_str(&diagram(p, shape, &[]))
+                html.push_str(&diagram(p, shape, &[], marked.get(piece).copied()))
             }
             html.push_str("</article>");
         }
@@ -533,6 +582,9 @@ pub(super) fn guide_steps(
                 p,
                 shape,
                 &previous.iter().map(|(_, p)| *p).collect::<Vec<_>>(),
+                children
+                    .iter()
+                    .filter_map(|s| marked.get(s["part"].as_str()?).copied()),
             ));
         } else {
             html.push_str("<aside>Missing sheet outline. Verify manually.</aside>");

@@ -1,6 +1,6 @@
 # Sheet sizing checks
 
-For 0.6.54 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
+For 0.6.55 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
 
 SlabLabs 0.6.50, SolidCraft CLI 0.67.1, millimetres. Use the packaged test folder with a 5,000 host-call limit. Run the Rust tests with `cargo test --offline --lib stock`. The maintainer passed all three desktop checks on 0.6.50.
 

@@ -26,6 +26,7 @@ pub(super) struct Plan {
     pub review: bool,
     widths: Vec<f64>,
     pub areas: Vec<Option<f64>>,
+    pub fitted: Vec<DxfPart>,
 }
 impl Plan {
     pub fn prepare(&mut self, p: &Value) -> Result<Vec<Value>, PluginError> {
@@ -549,6 +550,7 @@ impl Search<'_> {
             }
             self.spend(1 + r.ring.len().pow(2) / 4096)?;
             let area = part_material_area(&p);
+            let fitted = p.clone();
             if offset_paths(&mut p, rules.kerf).is_err() {
                 return Ok(None);
             }
@@ -562,6 +564,7 @@ impl Search<'_> {
                 review: rules.review,
                 widths: vec![width],
                 areas: vec![area],
+                fitted: vec![fitted],
             }));
         }
         let mut best: Option<Plan> = None;
@@ -637,6 +640,7 @@ impl Search<'_> {
                     left.pieces.extend(right.pieces);
                     left.widths.extend(right.widths);
                     left.areas.extend(right.areas);
+                    left.fitted.extend(right.fitted);
                     left.review |= right.review || joint == "Butt";
                     left.seams.push(Seam {
                         id: String::new(),

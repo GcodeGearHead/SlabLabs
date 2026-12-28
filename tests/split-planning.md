@@ -1,8 +1,12 @@
-# Split jobs · SlabLabs 0.6.54
+# Split jobs · SlabLabs 0.6.55
 
 [How To](../HOW_TO.md#split-an-oversized-part) · [Reference box](box_reference.sc) · [Calibration](../assets/calibration/README.md)
 
-## Desktop retest
+## Desktop results
+
+The maintainer passed Test A on 0.6.54, checking joint selection and the numbered pair. Tests B and C passed on 0.6.55 after the fixes to printed arrows and 3D assembly steps. The earlier 19.9 mm stock test also confirmed that jobs needing an eleventh piece are rejected.
+
+## Reproduce the desktop checks
 
 Use a copy of the box. Select Original size, one set, Count 1, X rotation 90°, Y and Z 0°, 3 mm thickness and zero fit and kerf. Use custom Fixed 80 × 80 mm stock with 5 mm margins. Enable **Split oversized parts** and **Create editable sheet layout**. Set Assembly preview step to 0 and keep file exports off initially. These steps use a 100 × 60 mm section.
 
@@ -12,13 +16,17 @@ Select Butt. Check the short explanation, hidden tooth dimensions and separate p
 
 ### B · Review and guides
 
-Enable Butt alignment arrows, combined DXF and the printable guide. In Preview, inspect the pair and acknowledge warnings under Export. Run to a scratch exports folder. Expect two leaves on two sheets and two arrows made of six lines on ENGRAVE_GUIDES in the combined DXF. SEAM_IDS should identify both mates. The separate Cut sketches must exclude the guides. Change sheet width to 81 mm. Check that old approval clears and files are withheld until another review. Use a fresh prefix or folder to distinguish old output.
+Enable Butt alignment arrows, combined DXF and the printable guide. In Preview, inspect the pair and acknowledge warnings under Export. Run to a scratch exports folder. Expect two leaves on two sheets and two arrows made of six lines on ENGRAVE_GUIDES in the combined DXF. SEAM_IDS should identify both mates. Open the newly exported HTML. Expect one orange arrow on step 1, the opposing arrow on step 2, and both on step 3. Turn the option off and export again with a different prefix. Expect no arrows. The separate Cut sketches must exclude the guides. Change sheet width to 81 mm. Check that old approval clears and files are withheld until another review. Use a fresh prefix or folder to distinguish old output.
 
 ### C · Assembly and transfer
 
-Restore 80 mm width. Choose Puzzle. Step through the two pieces and the parent. The second piece should seat perpendicular to its face. Check that the guide matches sheet numbers, turns and IDs. Save a v4 fabrication preset, export it, reopen another design and load the preset. The split settings should return. Approval and design overrides should stay clear. Use [the manual](../HOW_TO.md) for transfer steps.
+Restore 80 mm width. Choose Puzzle. Under Assembly set the preview step to 1 for S1 alone, 2 for both fitted pieces, then 3 for the assembled parent. Step 0 restores the flat pair view. The second piece should seat perpendicular to its face. Check that the guide matches sheet numbers, turns and IDs. Save a v4 fabrication preset, export it, reopen another design and load the preset. The split settings should return. Approval and design overrides should stay clear. Use [the manual](../HOW_TO.md) for transfer steps.
 
 ## Automated results
+
+All 60 Rust tests passed. SolidCraft CLI 0.75.0 accepted the 0.6.55 package and passed 87 of 95 cases, including all 13 split-related cases. The eight existing failures are listed below. A separate CLI build forced the scratch preview path with file writing disabled. SolidCraft reported one visible child, then two children, then the parent for Butt, Finger and Puzzle. The 3 mm box sections measured 9,000 mm³ per child and 18,000 mm³ for the parent. The packaged build produced both arrow marks in assembly coordinates matching all six strokes in the rotated sheet DXFs. Arrow-disabled and Puzzle guides had none.
+
+### 0.6.54 baseline
 
 - 57 Rust tests passed. SolidCraft CLI 0.75.0 accepted the ZIP and passed 87 of 95 cases with a 5,000-call ceiling, including all 13 split-related cases. The ten-piece limit holds for 20 mm wide stock with stock rotation locked. At 19.9 mm the same job fails. The maintainer verified this boundary on the 0.6.53 desktop build.
 - In an isolated installation, Butt, Finger and Puzzle each withheld unapproved exports, wrote nine requested files after approval, then withheld them again on a width edit. Each combined DXF contained two matching seam IDs. Only the enabled Butt case included engraving marks. The ten-piece Butt run yielded 11 assembly steps.
@@ -26,6 +34,6 @@ Restore 80 mm width. Choose Puzzle. Step through the two pieces and the parent. 
 
 ## Known limitations
 
-The bounded planner searches parallel strips and protects previous seams, slots and holes. Complex outlines may need more stock. An interrupted search is inconclusive. The override applies to the selected pair. The assembled model retains whole slice bodies. Cut pieces appear on sheets. Physical fit and interactive desktop verification of 0.6.54 remain pending.
+The bounded planner searches parallel strips and protects previous seams, slots and holes. Complex outlines may need more stock. An interrupted search is inconclusive. The override applies to the selected pair. The assembled model retains whole slice bodies. Cut pieces appear on sheets. Physical joint trials remain pending. Test on scrap before production.
 
-The same eight failures appeared on 0.6.52 and 0.6.53 with CLI 0.75.0. The three cat-y20 variants report open or invalid cut paths. The concave contour, two hollow, X8 and Y20 cases report unsupported spline sections. No permissions were added and those cases retain their original expectations.
+The same eight failures appeared on 0.6.52, 0.6.53, 0.6.54 and 0.6.55 with CLI 0.75.0. The three cat-y20 variants report open or invalid cut paths. The concave contour, two hollow, X8 and Y20 cases report unsupported spline sections. No permissions were added and those cases retain their original expectations.

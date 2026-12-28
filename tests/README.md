@@ -1,6 +1,6 @@
 # Plugin regression cases
 
-See [split job checks](split-planning.md) for the 0.6.54 desktop walkthrough, transfer results and known SolidCraft 0.75.0 failures. The 3 mm digital reference and trial log are in [calibration](../assets/calibration/README.md).
+See [split job checks](split-planning.md) for the 0.6.55 desktop results and walkthrough, transfer results and known SolidCraft 0.75.0 failures. The 3 mm digital reference and trial log are in [calibration](../assets/calibration/README.md).
 
 ## 0.6.52 verification
 

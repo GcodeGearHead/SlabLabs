@@ -1,6 +1,6 @@
 # Assembly review
 
-For 0.6.54 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
+For 0.6.55 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
 
 Use fresh copies of box_reference.sc and the case parameters below with
 3 mm stock. Follow the [package checks](generate-parts.md). Compare step 0
