@@ -1,0 +1,136 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "sheet_width_mm": 20,
+    "sheet_height_mm": 80,
+    "sheet_margin_mm": 5,
+    "sheet_sizing": "Fixed",
+    "rotation_z_deg": 0,
+    "acknowledge_warnings": false,
+    "export_combined": true,
+    "rotation_x_deg": 90,
+    "split_parts": true,
+    "split_joint": "Butt",
+    "stock_rotation": false,
+    "create_editable_layout": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "split_seams": [
+          {
+            "id": "A-1-J1",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S1",
+              "A-1-S2"
+            ],
+            "arrows": false,
+            "sizes_mm": [
+              [
+                10,
+                60
+              ],
+              [
+                10,
+                60
+              ]
+            ]
+          },
+          {
+            "id": "A-1-J2",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S2",
+              "A-1-S3"
+            ],
+            "arrows": false
+          },
+          {
+            "id": "A-1-J3",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S3",
+              "A-1-S4"
+            ],
+            "arrows": false
+          },
+          {
+            "id": "A-1-J4",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S4",
+              "A-1-S5"
+            ],
+            "arrows": false
+          },
+          {
+            "id": "A-1-J5",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S5",
+              "A-1-S6"
+            ],
+            "arrows": false
+          },
+          {
+            "id": "A-1-J6",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S6",
+              "A-1-S7"
+            ],
+            "arrows": false
+          },
+          {
+            "id": "A-1-J7",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S7",
+              "A-1-S8"
+            ],
+            "arrows": false
+          },
+          {
+            "id": "A-1-J8",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S8",
+              "A-1-S9"
+            ],
+            "arrows": false
+          },
+          {
+            "id": "A-1-J9",
+            "joint": "Butt",
+            "pieces": [
+              "A-1-S9",
+              "A-1-S10"
+            ],
+            "arrows": false
+          }
+        ],
+        "part_labels": [
+          "A-1-S1",
+          "A-1-S2",
+          "A-1-S3",
+          "A-1-S4",
+          "A-1-S5",
+          "A-1-S6",
+          "A-1-S7",
+          "A-1-S8",
+          "A-1-S9",
+          "A-1-S10"
+        ],
+        "sections_written": 10,
+        "export_review": {
+          "status": "review"
+        },
+        "files": []
+      }
+    }
+  }
+}

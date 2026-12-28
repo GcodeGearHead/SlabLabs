@@ -1,8 +1,8 @@
 # Roadmap
 
-## Available in 0.6.52
+## Available in 0.6.54
 
-The [0.6.52 package](dist/slablabs.zip) adds [manufacturing compensation](tests/compensation.md) and a v3 profile library after the inline stock warning update. The maintainer passed the desktop checks for export review, saved profiles, manual regeneration and fixed or automatic stock sizing. See the [release notes](RELEASE_NOTES.md) and [stock measurements](tests/stock-sizing.md).
+The [0.6.54 package](dist/slablabs.zip) adds [split preview, fabrication and assembly](tests/split-planning.md), plus v4 presets. Material and stock profiles remain v3. Desktop review, physical fit and Phase 11C comparisons remain open.
 
 The 0.6.52 build passed package inspection and all 83 host cases on SolidCraft CLI 0.68.0 with a 5,000-call ceiling. All 44 Rust tests passed. See the [assembly review](tests/follow-assembly-steps.md), [sheet measurements](tests/lay-out-sheets.md), [interlocking results](tests/generate-parts.md) and [stacked slicing results](tests/prepare-a-model.md). Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
 
@@ -30,13 +30,13 @@ Keep the current workflow stable while new algorithms are developed behind separ
 #### Phase 2 — Model and material setup
 
 - [x] Use SolidCraft solid/mesh bodies and allow a body name when a design contains multiple bodies.
-- [x] Support [fixed and automatic sheet sizing](tests/stock-sizing.md), with 400 × 400 mm defaults, margins and rotation limits. Part splitting remains unavailable.
+- [x] Support [fixed and automatic sheet sizing](tests/stock-sizing.md), with 400 × 400 mm defaults, margins and rotation limits. Oversized parts can be checked in the split planner.
 - [x] Apply kerf compensation to dowel-hole diameter.
 - [x] Add reusable stock-sheet presets and material-thickness profiles.
 - [x] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits safe body resizing.
 - [x] Apply signed fit once to the modeled opening. Choose SlabLabs or External for kerf compensation.
 - [x] Check [outside edges, holes and projected slot widths](tests/compensation.md) in both modes. Confirm stock fit after compensation.
-- [x] Verify material, stock and preset transfers between v3 libraries and reject earlier versions without changing saved data.
+- [x] Verify v3 materials and stock and v4 fabrication presets across restarts and transfers. Reject retired preset versions.
 - [ ] Verify the new compensation selector and its dimension hints in the SolidCraft desktop dialog.
 - [x] Offer mesh simplification or repair only when supported by SolidCraft, or link to host tools.
 - [x] Add an optional first-step hollowing operation that removes picked face(s), shells the selected solid, and preserves hollow section profiles; prompt to convert mesh bodies first (0.6.17).
@@ -56,7 +56,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Compare row and free-rectangle placement, including alternating groups of four matching parts. Verify the 400 mm reference sheet at 80% utilization.
 - [x] In Automatic mode, check allowed orientations and grow stock only as needed for every part plus margins.
 - [x] Confirm 0.6.51 fixed-stock hints remain visible with Manufacturing expanded and the general error offscreen.
-- [ ] Add optional part splitting for oversized parts and verify each resulting piece fits the usable sheet.
+- [x] Plan optional split joints for oversized fixed-stock parts and verify compensated bounds before nesting.
+- [ ] Complete the Phase 11C stock comparisons and guide checks, then record physical trials separately.
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
 - [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
 - [x] Place cut contours, openings/dowel holes, and non-cutting guides on separate DXF layers.
@@ -113,7 +114,9 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 ## Completed
 
-**0.6.52 implemented, pending release.** Added SlabLabs and External compensation, projected slot widths, fitted solids and stock checks on offset paths. Recreate profiles in the v3 library. Physical validation remains open.
+**0.6.54 implemented, pending release.** Fixed-stock splitting now includes numbered mate preview, job and seam choices, separate DXF guide layers, split inventory, assembly steps and v4 presets. [Validation status](tests/split-planning.md).
+
+**0.6.52 released.** Added SlabLabs and External compensation, projected slot widths, fitted solids and stock checks on offset paths.
 
 **0.6.51 included in 0.6.52.** Added projected stock feedback by the margin control and exact dimensions on rejection. [Desktop checks A–C](tests/stock-sizing.md) passed on SolidCraft 0.68.0.
 
@@ -161,7 +164,7 @@ handling, cancellation checkpoints, a host-call reserve and bounded section repa
 See [tolerance evidence](tests/tolerances.md) for thresholds and pending desktop and
 physical checks.
 
-The packaged ZIP includes changes through 0.6.52. A tagged release and
+The packaged ZIP includes changes through 0.6.54. A tagged release and
 physical dry fits are pending.
 
 - [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.

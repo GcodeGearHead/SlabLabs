@@ -1,0 +1,76 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "sheet_width_mm": 80,
+    "sheet_height_mm": 80,
+    "sheet_margin_mm": 5,
+    "sheet_sizing": "Fixed",
+    "rotation_z_deg": 0,
+    "acknowledge_warnings": false,
+    "export_combined": false,
+    "rotation_x_deg": 90,
+    "split_parts": true,
+    "split_joint": "Butt",
+    "create_editable_layout": true,
+    "validate_insertion": false,
+    "split_override": "Puzzle",
+    "split_seam": 1,
+    "fit_tolerance_mm": -0.1,
+    "export_assembly": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "assembly_steps": [
+          "A-1-S1",
+          "A-1-S2",
+          "A-1"
+        ],
+        "assembly_map": [
+          {
+            "step": 1,
+            "part": "A-1-S1",
+            "parent": "A-1",
+            "sheet": 1
+          },
+          {
+            "step": 2,
+            "part": "A-1-S2",
+            "seat": "face normal",
+            "seams": [
+              "A-1-J1"
+            ],
+            "status": "review"
+          },
+          {
+            "step": 3,
+            "part": "A-1",
+            "children": [
+              "A-1-S1",
+              "A-1-S2"
+            ]
+          }
+        ],
+        "part_labels": [
+          "A-1-S1",
+          "A-1-S2"
+        ],
+        "sheets": 2,
+        "files": [],
+        "insertion": {
+          "clear": false,
+          "issues": [
+            {
+              "step": 2,
+              "part": "A-1-S2",
+              "seam": "A-1-J1"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

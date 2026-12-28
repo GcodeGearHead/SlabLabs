@@ -1,7 +1,72 @@
 use super::*;
 use craft::plugin::user_storage;
 type ResultOf<T> = Result<T, PluginError>;
-const KEY: &str = "profiles-v3";
+const KEY: &str = "profiles-v4";
+fn version(kind: &str) -> u64 {
+    if kind == "preset" { 4 } else { 3 }
+}
+const SPLIT: [(&str, &str); 10] = [
+    ("enabled", "split_parts"),
+    ("direction", "split_direction"),
+    ("jointPreference", "split_joint"),
+    ("maxPieces", "split_max_pieces"),
+    ("alignmentArrows", "split_alignment_arrows"),
+    ("fingerWidthMm", "split_finger_width_mm"),
+    ("fingerDepthMm", "split_finger_depth_mm"),
+    ("puzzleHeadMm", "split_puzzle_head_mm"),
+    ("puzzleNeckMm", "split_puzzle_neck_mm"),
+    ("puzzleReachMm", "split_puzzle_reach_mm"),
+];
+fn split_snapshot(p: &Value) -> Value {
+    let mut snapshot = json!({"protectedFeatures":"All"});
+    let fields = schema();
+    for (name, key) in SPLIT {
+        let val = p.get(key).unwrap_or(&fields[key]["default"]);
+        if !key.ends_with("_mm") || val.as_f64() != Some(0.) {
+            snapshot[name] = val.clone()
+        } else {
+            snapshot[name] = Value::Null
+        }
+    }
+    snapshot
+}
+fn unpack_split(data: &Value, patch: &mut Value) -> ResultOf<()> {
+    if data.as_object().map(|o| o.len()) != Some(SPLIT.len() + 1)
+        || data["protectedFeatures"] != "All"
+    {
+        return Err(bad("Incomplete or unexpected split settings."));
+    }
+    for (name, key) in SPLIT {
+        let v = data
+            .get(name)
+            .ok_or_else(|| bad("Missing split setting."))?;
+        patch[key] = if key.ends_with("_mm") {
+            if v.is_null() {
+                json!(0.)
+            } else if v.as_f64().is_some_and(|x| x > 0. && x.is_finite()) {
+                v.clone()
+            } else {
+                return Err(bad("Use positive split dimensions or null."));
+            }
+        } else {
+            v.clone()
+        };
+    }
+    let t = material_thickness(patch)?;
+    let dim = |key: &str, factor: f64| data[key].as_f64().unwrap_or(t * factor);
+    let head = dim("puzzleHeadMm", 3.);
+    let neck = dim("puzzleNeckMm", 2.);
+    if neck >= head
+        || dim("puzzleReachMm", 4.) <= head / 2. + t / 2. + head.max(neck + t) / 2.
+        || dim("fingerWidthMm", 2.) < 1.5 * t
+    {
+        return Err(bad(
+            "Incompatible joint dimensions. Check neck, head, reach and finger width.",
+        ));
+    }
+    Ok(())
+}
+
 const MATERIAL: &[(&str, &str)] = &[
     ("materialType", "material_type"),
     ("thicknessMm", "material_thickness_mm"),
@@ -116,7 +181,7 @@ fn snapshot(kind: &str, p: &Value) -> ResultOf<Value> {
                 Value::Object(keys.iter().map(|&k| (k.into(), p[k].clone())).collect())
             };
             data = json!({"materialSnapshot":snapshot("material",p)?,"stockSnapshot":snapshot("stock",p)?,
- "mode":if p["set2_enabled"]==true{"interlocked"}else{"stacked"},"sliceSets":group(SETS),"joint":group(JOINT),"nesting":p["nesting_method"],"split":false});
+ "mode":if p["set2_enabled"]==true{"interlocked"}else{"stacked"},"sliceSets":group(SETS),"joint":group(JOINT),"nesting":p["nesting_method"],"split":split_snapshot(p)});
         }
         _ => return Err(bad("Unknown record type.")),
     }
@@ -159,11 +224,12 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
             }
         }
         "preset" => {
-            if d.as_object().map(|o| o.len()) != Some(7) || d["split"] != false {
+            if d.as_object().map(|o| o.len()) != Some(7) {
                 return Err(bad("Unsupported preset or splitting mode."));
             }
             unpack("material", &d["materialSnapshot"], patch)?;
             unpack("stock", &d["stockSnapshot"], patch)?;
+            unpack_split(&d["split"], patch)?;
             for (key, keys) in [("sliceSets", SETS), ("joint", JOINT)] {
                 if d[key].as_object().map(|o| o.len()) != Some(keys.len()) {
                     return Err(bad("Incomplete or unexpected preset fields."));
@@ -271,7 +337,7 @@ fn decode(bytes: &[u8], kind: &str) -> ResultOf<Value> {
         return Err(bad("Unexpected envelope fields or record type."));
     }
     name_ok(v["name"].as_str().unwrap_or_default())?;
-    if v["version"] != 3 {
+    if v["version"] != version(kind) {
         return Err(bad("Unsupported profile version."));
     }
     validate(kind, &v["payload"])?;
@@ -279,16 +345,28 @@ fn decode(bytes: &[u8], kind: &str) -> ResultOf<Value> {
 }
 
 fn library() -> ResultOf<Value> {
-    let Some(raw) = user_storage::get(KEY)? else {
+    let current = user_storage::get(KEY)?;
+    let previous = current.is_none();
+    let Some(raw) = (if previous {
+        user_storage::get("profiles-v3")?
+    } else {
+        current
+    }) else {
         return Ok(json!({"next":1,"records":[]}));
     };
-    let v: Value = serde_json::from_str(&raw)
+    let mut v: Value = serde_json::from_str(&raw)
         .map_err(|_| bad("Cannot read saved profiles. Storage left unchanged."))?;
     if !v["records"].is_array() || !v["next"].is_u64() {
         return Err(bad("Invalid saved library. Storage left unchanged."));
     }
+    if previous {
+        v["records"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r["kind"] != "preset");
+    }
     for record in v["records"].as_array().unwrap() {
-        if record["version"] != 3 {
+        if record["version"] != version(text(record, "kind")) {
             return Err(bad("Unsupported library version."));
         }
         validate(text(record, "kind"), &record["payload"])?;
@@ -352,7 +430,7 @@ fn store(db: &mut Value, p: &Value, kind: &str, name: &str, data: Value) -> Resu
         );
         json!(next)
     };
-    let record = json!({"id":id,"version":3,"name":name,"kind":kind,"payload":data});
+    let record = json!({"id":id,"version":version(kind),"name":name,"kind":kind,"payload":data});
     if let Some(i) = target {
         db["records"][i] = record.clone()
     } else {
@@ -807,6 +885,48 @@ pub(super) fn execute(input: &Value) -> ResultOf<String> {
 mod tests {
     use super::*;
     #[test]
+    fn v4_restart_and_transfer() {
+        let mut p = defaults(&schema());
+        p["split_parts"] = json!(true);
+        p["split_joint"] = json!("Finger");
+        p["split_max_pieces"] = json!(6);
+        p["split_finger_depth_mm"] = json!(7.);
+        p["split_alignment_arrows"] = json!(true);
+        p["split_override"] = json!("Butt");
+        p["acknowledge_warnings"] = json!(true);
+        let mut db = json!({"records":[],"next":1});
+        for kind in ["stock", "material", "preset"] {
+            let payload = snapshot(kind, &p).unwrap();
+            store(&mut db, &p, kind, "Test", payload).unwrap();
+        }
+        let restored: Value = serde_json::from_str(&db.to_string()).unwrap();
+        let mut transfer = restored["records"][2].clone();
+        transfer.as_object_mut().unwrap().remove("id");
+        assert_eq!(transfer["version"], 4);
+        let record = decode(transfer.to_string().as_bytes(), "preset").unwrap();
+        let loaded = validate("preset", &record["payload"]).unwrap();
+        assert_eq!(loaded["split_finger_depth_mm"], 7.);
+        assert_eq!(loaded["split_max_pieces"], 6);
+        assert_eq!(loaded["split_alignment_arrows"], true);
+        assert!(
+            loaded.get("split_override").is_none() && loaded.get("acknowledge_warnings").is_none()
+        );
+        for (key, bad) in [
+            ("maxPieces", json!(11)),
+            ("maxPieces", json!(3.5)),
+            ("protectedFeatures", json!("Some")),
+            ("fingerDepthMm", json!(0)),
+            ("puzzleNeckMm", json!(12)),
+            ("approval", json!(true)),
+        ] {
+            let mut item = transfer.clone();
+            item["payload"]["split"][key] = bad;
+            assert!(decode(item.to_string().as_bytes(), "preset").is_err());
+        }
+        transfer["version"] = json!(3);
+        assert!(decode(transfer.to_string().as_bytes(), "preset").is_err());
+    }
+    #[test]
     fn stock_sizing_round_trips_and_is_required() {
         let mut p = defaults(&schema());
         p["sheet_sizing"] = json!("Fixed");
@@ -837,7 +957,7 @@ mod tests {
         p["acknowledge_warnings"] = json!(true);
         for kind in ["material", "stock", "preset"] {
             let payload = snapshot(kind, &p).unwrap();
-            let v = json!({"name":"Example","kind":kind,"version":3,"payload":payload});
+            let v = json!({"name":"Example","kind":kind,"version":version(kind),"payload":payload});
             let decoded = decode(v.to_string().as_bytes(), kind).unwrap();
             let patch = validate(kind, &decoded["payload"]).unwrap();
             assert!(patch.get("body").is_none() && patch.get("acknowledge_warnings").is_none());
@@ -905,9 +1025,10 @@ mod tests {
     fn profiles_require_current_versions_and_explicit_mode() {
         for kind in ["material", "stock", "preset"] {
             let payload = snapshot(kind, &defaults(&schema())).unwrap();
-            let mut doc = json!({"name":"Example","version":3,"kind":kind,"payload":payload});
+            let mut doc =
+                json!({"name":"Example","version":version(kind),"kind":kind,"payload":payload});
             assert!(decode(doc.to_string().as_bytes(), kind).is_ok());
-            for version in [1, 2, 4] {
+            for version in [1, 2, if kind == "preset" { 3 } else { 4 }] {
                 doc["version"] = json!(version);
                 assert!(decode(doc.to_string().as_bytes(), kind).is_err());
             }

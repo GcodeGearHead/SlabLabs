@@ -1,0 +1,8 @@
+pair,joint,fit_mm,date,material,measured_thickness_mm,machine,process_settings,grain,measured_kerf_mm,cam_offset_per_side_mm,measured_tab_or_head_mm,measured_socket_mm,assembly_direction,fit_result,damage,repeat_count,notes
+F1 + F2,Finger,-0.10,,,,,,,,,,,,,,,
+F1 + F2,Finger,0.00,,,,,,,,,,,,,,,
+F1 + F2,Finger,0.10,,,,,,,,,,,,,,,
+P1 + P2,Puzzle,-0.10,,,,,,,,,,,,,,,
+P1 + P2,Puzzle,0.00,,,,,,,,,,,,,,,
+P1 + P2,Puzzle,0.10,,,,,,,,,,,,,,,
+B1 + B2,Butt,0.00,,,,,,,,,,,,,,,

@@ -129,6 +129,99 @@ pub(super) fn step_map(
         .collect()
 }
 
+pub(super) fn expand_steps(
+    parts: &[Part],
+    sheets: &[PackSheet],
+    families: [interlock::Family; 2],
+    splits: &[Value],
+    fit: f64,
+) -> Vec<Value> {
+    let base = step_map(parts, sheets, families);
+    if splits.is_empty() {
+        return base;
+    }
+    let mut expanded = Vec::new();
+    for (p, mut parent) in parts.iter().zip(base) {
+        let joins: Vec<_> = splits.iter().filter(|s| s["parent"] == p.label).collect();
+        if !joins.is_empty() {
+            let ids: Vec<_> = std::iter::once(&joins[0]["pieces"][0])
+                .chain(joins.iter().map(|j| &j["pieces"][1]))
+                .collect();
+            for (i, &id) in ids.iter().enumerate() {
+                let placement = sheets.iter().enumerate().find_map(|(n, s)| {
+                    s.placements
+                        .iter()
+                        .find(|q| id == &q.part.label)
+                        .map(|q| (n + 1, q.rotate))
+                });
+                let joint = joins[i.saturating_sub(1)];
+                let face = joint["joint"] == "Puzzle";
+                let family = families[p.set];
+                let axis = if joint["axis"] == 0 {
+                    family.axes.0
+                } else {
+                    family.axes.1
+                };
+                let dir = if face || i == 0 { family.normal } else { axis };
+                let seams: Vec<_> = joins
+                    .iter()
+                    .filter(|j| j["pieces"][0] == *id || j["pieces"][1] == *id)
+                    .map(|j| &j["id"])
+                    .collect();
+                // Each new strip meets only its predecessor. Fitted sockets share fixed
+                // centres with the projection. A negative allowance overlaps the seated profiles.
+                let interference = i > 0 && joint["joint"] != "Butt" && fit < 0.;
+                let issue = if interference {
+                    Some("Interference at the fitted seam. Check the fit allowance before seating.")
+                } else {
+                    None
+                };
+                expanded.push(json!({"step":expanded.len()+1,"part":id,"parent":p.label,"station_mm":p.plane,
+                    "sheet":placement.map(|v|v.0),"turn_clockwise_deg":placement.map(|v|if v.1{90}else{0}),
+                    "status":if p.path.is_none(){"unchecked"}else if issue.is_some(){"review"}else{"clear"},
+                    "warning":issue,"slots":[],"seams":seams,"mate":i.checked_sub(1).map(|k|ids[k]),
+                    "join":if i==0{Value::Null}else{joint["id"].clone()},"joint":joint["joint"],
+                    "seat":if i==0{"set on bench"}else if face{"face normal"}else{"slide along seam normal"},
+                    "direction_xyz":dir.map(|v|-v)}));
+            }
+            parent["children"] = json!(ids);
+        }
+        parent["step"] = json!(expanded.len() + 1);
+        expanded.push(parent);
+    }
+    expanded
+}
+
+pub(super) fn insertion_steps(result: &mut serde_json::Map<String, Value>, steps: &[Value]) {
+    let mut issues = result["insertion"]["issues"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for issue in &mut issues {
+        if let Some(step) = steps.iter().find(|s| s["part"] == issue["part"]) {
+            issue["step"] = step["step"].clone()
+        }
+    }
+    for s in steps
+        .iter()
+        .filter(|v| v["parent"].is_string() && v["status"] == "review")
+    {
+        issues.push(json!({"part":s["part"],"step":s["step"],"obstacles":[s["mate"]],"reason":s["warning"],"seam":s["join"]}));
+    }
+    issues.sort_by_key(|v| v["step"].as_u64());
+    result.insert(
+        "insertion".into(),
+        json!({"steps":steps.len(),"clear":issues.is_empty(),"issues":issues}),
+    );
+    let revision = result["job_revision"].clone();
+    if let Some(f) = result.get_mut("findings").and_then(Value::as_array_mut) {
+        f.retain(|v| v["code"] != "issues");
+        if !issues.is_empty() {
+            f.push(json!({"revision":revision,"severity":"warning","code":"issues","affected":issues.iter().map(|v|&v["part"]).collect::<Vec<_>>(),"measurement":issues,"remedy":"Stop and review blocked steps before fabrication."}));
+        }
+    }
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -179,6 +272,7 @@ fn diagram(part: &Part, profile: &SliceProfile, below: &[&SliceProfile]) -> Stri
     svg
 }
 
+#[cfg(test)]
 pub(super) fn guide(
     parts: &[Part],
     sheets: &[PackSheet],
@@ -188,6 +282,30 @@ pub(super) fn guide(
     rod: Option<f64>,
     warning: &str,
     errors: bool,
+) -> String {
+    guide_steps(
+        parts,
+        sheets,
+        families,
+        interlocked,
+        thickness,
+        rod,
+        warning,
+        errors,
+        &[],
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn guide_steps(
+    parts: &[Part],
+    sheets: &[PackSheet],
+    families: [interlock::Family; 2],
+    interlocked: bool,
+    thickness: f64,
+    rod: Option<f64>,
+    warning: &str,
+    errors: bool,
+    steps: &[Value],
 ) -> String {
     let mut html = String::from(include_str!("assembly.html"));
     write!(
@@ -235,10 +353,20 @@ pub(super) fn guide(
     for (s, sheet) in sheets.iter().enumerate() {
         for p in &sheet.placements {
             let mut outline = p.part.clone();
-            outline.entities.retain(|e| e.kind != "TEXT");
+            outline
+                .entities
+                .retain(|e| matches!(e.layer.as_str(), "OUTLINE" | "HOLES"));
             stock.insert(
                 p.part.label.as_str(),
                 (s + 1, p.rotate, profile_segments(&outline).ok()),
+            );
+        }
+    }
+    for p in parts {
+        if steps.iter().any(|v| v["parent"] == p.label) {
+            stock.insert(
+                &p.label,
+                (0, false, profile_segments(&p.island.profile).ok()),
             );
         }
     }
@@ -249,18 +377,70 @@ pub(super) fn guide(
     let mut gap = 0.;
     for (i, p) in parts.iter().enumerate() {
         let id = &p.label;
-        write!(html,"<article id='step-{}'><section><label><input type='checkbox'> Step {} &nbsp; {id}</label><small>Station {:.2} mm",i+1,i+1,p.plane).unwrap();
-        let profile = stock.get(id.as_str()).and_then(|(sheet, rotate, profile)| {
+        let children: Vec<_> = steps.iter().filter(|v| v["parent"] == *id).collect();
+        for child in &children {
+            let n = child["step"].as_u64().unwrap();
+            let piece = child["part"].as_str().unwrap();
+            write!(html,"<article id='step-{n}'><section><label><input type='checkbox'> Step {n} &nbsp; {piece}</label><small>Sheet {:03} · Turn {}° clockwise · Parent {id}</small>",child["sheet"].as_u64().unwrap_or_default(),child["turn_clockwise_deg"]).unwrap();
+            let seams = child["seams"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
             write!(
                 html,
-                " · Sheet {sheet:03}{}",
-                if *rotate {
-                    " · Turn 90° clockwise from sheet"
-                } else {
-                    ""
-                }
+                "<p>Match {seams}. {}</p>",
+                child["seat"].as_str().unwrap()
             )
             .unwrap();
+            if let Some(mate) = child["mate"].as_str() {
+                write!(
+                    html,
+                    "<p>Join to {mate} at {} · {} · Approach XYZ {}</p>",
+                    child["join"].as_str().unwrap(),
+                    child["joint"].as_str().unwrap(),
+                    child["direction_xyz"]
+                )
+                .unwrap();
+                if child["joint"] == "Butt" {
+                    html.push_str(
+                        "<aside>Support and align the butt seam. Bonding may be needed.</aside>",
+                    )
+                }
+            }
+            if let Some(w) = child["warning"].as_str() {
+                write!(html, "<aside>Stop · {}</aside>", escape(w)).unwrap()
+            }
+            html.push_str("</section>");
+            if let Some((_, _, Some(shape))) = stock.get(piece) {
+                html.push_str(&diagram(p, shape, &[]))
+            }
+            html.push_str("</article>");
+        }
+        let number = steps
+            .iter()
+            .find(|step| step["part"] == *id)
+            .and_then(|v| v["step"].as_u64())
+            .unwrap_or(i as u64 + 1);
+        write!(html,"<article id='step-{number}'><section><label><input type='checkbox'> Step {number} &nbsp; {id}</label><small>Station {:.2} mm",p.plane).unwrap();
+        if !children.is_empty() {
+            html.push_str(" · Insert the assembled parent after joining all pieces.")
+        }
+        let profile = stock.get(id.as_str()).and_then(|(sheet, rotate, profile)| {
+            if *sheet > 0 {
+                write!(
+                    html,
+                    " · Sheet {sheet:03}{}",
+                    if *rotate {
+                        " · Turn 90° clockwise from sheet"
+                    } else {
+                        ""
+                    }
+                )
+                .unwrap();
+            }
             profile.as_ref()
         });
         html.push_str("</small>");

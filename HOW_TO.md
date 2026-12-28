@@ -1,6 +1,6 @@
 # SlabLabs How To Manual
 
-For SlabLabs 0.6.52 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
+For SlabLabs 0.6.54 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
 
 [First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
 
@@ -35,13 +35,13 @@ This example uses a sample called **6mm Birch**. Enter measured values for your 
 2. Set **Material thickness** to **6**. Enter **Birch** under **Material category (optional)**. The category describes the stock. It never creates another profile.
 3. Under **Manufacturing**, choose **Kerf compensation**. Select **SlabLabs** for ready-to-cut paths and disable CAM compensation. Select **External** to apply kerf in CAM. Enter the full measured **Laser kerf** and a signed **Joint fit tolerance**. Leave both at zero until calibrated. Positive fit loosens a joint. Negative fit tightens it. For a 6 mm perpendicular slot with −0.10 mm fit, both modes model a 5.90 mm opening. With 0.15 mm kerf, SlabLabs draws a 5.75 mm slot and adds 0.075 mm per outside edge. External draws 5.90 mm and leaves outside edges unchanged. Check the dimensions beside the selector and cut a scrap coupon first.
 4. Set any known manufacturing limits. **Minimum wall** is the smallest remaining web of material you will accept. A 6 mm sheet does not imply a 6 mm minimum wall. Zero for wall, feature or piece means unknown. A named profile shows an unset wall as **not set**. Unverified limits may require acknowledgement before export.
-5. **Minimum clearance** limits how close parts can be on the sheet. Disable **Allow material rotation** for a fixed orientation. Grain direction and preferred joint are recorded preferences. Choosing Finger, Butt or Puzzle does not split a part in this version. Choosing **Other** reveals **Custom joint name**.
+5. **Minimum clearance** limits how close parts can be on the sheet. Disable **Allow material rotation** for a fixed orientation. For Solid timber, enter X or Y for the grain along the finger projection in the original section. Automatic joint selection tries the saved preference first when feasible. Choosing **Other** reveals **Custom joint name**.
 6. Expand **Profile management**. Set **Library action** to **Save profile only**. **Record to manage** and **Save as** now appear. Choose **material** and enter **6mm Birch** in **Save as**. Click **Run**.
 7. Reopen SlabLabs and select **Manufacturing → Material profile → 6mm Birch**. Verify the thickness, category and limits. Leave **Library action** at **None (slice normally)** to slice with this material.
 
 Cut normal to the DXF face. For angled joints, SlabLabs projects the mating edges at both faces onto the sketch and keeps the widest limits before applying fit. Recheck stock margins after changing kerf.
 
-**Upgrading to 0.6.52** — Recreate material, stock and preset entries. Only version 3 transfers are accepted. Previous libraries remain separate. Save the compensation choice with the material or a full preset.
+**Upgrading to 0.6.54** — Your v3 materials and stock remain available. Recreate fabrication presets in v4 and export fresh copies. Older presets cannot be imported. Split job settings transfer with the preset. The selected preview seam, overrides and review approval stay local.
 
 The built-in choices marked **thickness only** set one dimension. Select the named material to load its kerf, fit, rotation, category and limits together. If two similar names appear, compare their settings before renaming or deleting either.
 
@@ -56,11 +56,31 @@ The built-in choices marked **thickness only** set one dimension. Select the nam
 ### Choose sheet sizing
 
 1. Under **Manufacturing**, choose **Stock preset → Custom stock**. Enter the full sheet dimensions and the margin for each edge. A 5 mm margin removes 10 mm from each usable dimension. A built-in size supplies the dimensions. A saved stock or fabrication preset also supplies its sizing mode.
-2. Choose **Sheet sizing → Fixed** for a real sheet or machine bed. Read the estimate under **Sheet edge margin**. It compares each slice direction’s projected model bounds with usable space. Irregular parts can be smaller. Run checks the actual parts and stops the layout if one cannot fit. Scroll to the top for the exact part ID and suggested stock dimensions. Increase the sheet dimensions, reduce the model size, or switch to Automatic. Accepting export warnings cannot override this check. **Split oversized parts** is disabled in this build.
+2. Choose **Sheet sizing → Fixed** for a real sheet or machine bed. Check the estimate under **Sheet edge margin**. If the actual outline exceeds usable stock, [split the part](#split-an-oversized-part), increase the sheet dimensions, resize the model or switch to Automatic.
 3. Choose **Automatic** to treat the entered dimensions as minimums. Both stock and material must allow rotation for a 90° turn. SlabLabs tries allowed orientations before enlarging the sheet. No oversize warning appears. Check the actual dimensions before cutting.
 4. Save the stock or fabrication preset to reuse this choice. Choose the sizing mode explicitly when recreating an older record. Model-only runs without layout or file output do not need a sheet.
 
-For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock fails. Automatic can grow it to 110 × 80 mm. A 70 × 110 mm sheet can fit the same part with a quarter turn.
+For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock needs splitting. Automatic can grow it to 110 × 80 mm. A 70 × 110 mm sheet can fit the same part with a quarter turn.
+
+## Split an oversized part
+
+1. Under **Manufacturing**, choose **Fixed** sheet sizing and enter the actual sheet dimensions and edge margin. Allow rotation only if the material and machine permit it. SlabLabs tries allowed orientations before splitting. Automatic sheet sizing always grows to fit.
+2. Enable **Split oversized parts**. Choose **Automatic** for seam direction or set Horizontal or Vertical in the original section coordinates. A vertical seam divides left and right pieces. Keep **Create editable sheet layout** enabled to get cut and guide sketches.
+3. Choose **Joint for this job**. Automatic considers material preference, category and geometry. A manual selection must fit. Under **Advanced split settings**, choose a limit of 2–10 pieces across the original island. A dimension of zero restores its thickness-based target.
+
+| Choice | What to expect |
+|---|---|
+| Butt | Straight shared edge with no intentional gap. Stock determines the piece sizes. Support, adhesive or a jig may be necessary. There are no tooth dimensions. |
+| Finger | Alternating tabs. Target width and total depth each default to twice the measured thickness. For solid timber set the grain along the projection axis, X or Y. |
+| Puzzle | Rounded tabs. Head, neck and reach default to 3, 2 and 4 times thickness. Keep the neck narrower than the head. Seat perpendicular to the face. |
+
+4. Set **Assembly preview step** to 0. Check the pair beside the model and read **Messages** for joint choice, dimensions and alternatives. **Preview seam number** selects a pair across the job. Turn on **List all seams in Messages** for the numbered list. For example, A-1-S1 and A-1-S2 share A-1-J1. A coordinate of 0 mm can be the centre of a section.
+5. Use **Override selected seam** for a different joint on the current pair. Return to **Use job** to remove it. Changing the seam number or source geometry resets the override. Recheck all piece sizes and sheet assignments after edits. Reduce the model, change the joint or increase the stock if the planner stops.
+6. For Butt, optionally enable **Butt alignment arrows**. In DXF, assign **ENGRAVE_GUIDES** to an engraving operation only if wanted. Both arrows are omitted if there is no clear shared position. **SEAM_IDS** and **GUIDE** are identification layers. Only **OUTLINE** and **HOLES** are cut geometry.
+7. For files, choose the output formats and **Printable assembly guide** if required. Inspect the preview and Messages, then tick **I acknowledge these warnings** under **Export** before Run. Without acknowledgement the editable layout can still be created, but files are withheld. A changed revision needs another review. Critical errors always block files.
+8. In the guide, locate each piece by sheet and turn angle. Join children on the bench before placing the assembled parent. For insertion checks without a printable guide, select **Check insertion paths**. Stop on a seating warning and check fit on scrap. The sliced model represents assembled parents. The sheet sketches carry the separate cut pieces.
+
+Use the [worked example](tests/split-planning.md) to check dimensions and the [3 mm calibration assets](assets/calibration/README.md) to test physical fit independently. No trial data entry is required.
 
 ## Save a fabrication preset
 
@@ -152,7 +172,7 @@ If the source disappeared, restore it or enter another valid body name and gener
 | Width, thickness or other values are hidden or locked | Clear the complete fabrication preset first. Select Custom stock or Custom material to edit individual values. |
 | Two similar names are listed | They are separate saved records. Compare the category, kerf and limits. Rename a record to distinguish it. |
 | The new name field is missing | Choose Rename profile or Duplicate profile, or set If name exists to Rename when saving or importing. |
-| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.52 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
+| The stock fields still require 400 mm or Sheet sizing is missing | Install the 0.6.54 ZIP through Preferences → Plugins. Close and reopen the command and check Manufacturing. |
 | Run stops after changing stock size | Read the note under Sheet edge margin and scroll up for the exact error. Check the part size against the sheet minus two margins and review both rotation permissions. |
 | No replacement checkbox appears | Select Replace previous. If unavailable, the source or ownership could not be verified. Generate as new. |
 | The plugin refuses to write files | Check Messages, review warnings, permissions and the chosen folder. If a transfer failed midway, review completed and missing files by part and retry with a new prefix. |

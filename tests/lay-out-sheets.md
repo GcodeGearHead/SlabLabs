@@ -1,5 +1,7 @@
 # Sheet and export review
 
+For 0.6.54 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
+
 Use the [reference jobs](reference-jobs.md) with a fresh source copy per run.
 Use SolidCraft CLI with a 5,000-call ceiling as in the
 [package checks](generate-parts.md). Compare 0.6.37 with the candidate.

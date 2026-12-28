@@ -129,7 +129,11 @@ impl<'a> Layout<'a> {
                 if !sheet.cuts[first_cut..].iter().any(|(hole, _)| !hole) {
                     return Err(path_error());
                 }
-                for entity in part.entities.iter().filter(|entity| entity.kind == "TEXT") {
+                for entity in part
+                    .entities
+                    .iter()
+                    .filter(|entity| entity.kind == "TEXT" && entity.layer != "SEAM_IDS")
+                {
                     let value = |code| {
                         entity
                             .pairs

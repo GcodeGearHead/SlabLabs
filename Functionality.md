@@ -1,6 +1,6 @@
 # Functionality
 
-This guide covers SlabLabs 0.6.52. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+This guide covers SlabLabs 0.6.54. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
 
 ## Regeneration and ownership
 
@@ -77,10 +77,10 @@ requires advisory review before file output. **Preferred joint** offers Automati
 metadata for future operations. Set rotation off to lock orientation.
 
 A preset embeds both snapshots plus slice sets, sizing, hollowing, dowels,
-insertion checks and nesting. Only the current unsplit modes are supported.
+insertion checks, nesting and split configuration. Per-seam overrides stay with the current design.
 Select source bodies and any shell faces again in the target design. File choices,
-paths, permissions and approvals stay local. Transfer files use UTF-8 JSON v3.
-Recreate earlier entries in the new library. Unsupported transfers are
+paths, permissions and approvals stay local. Transfers use UTF-8 JSON with v4 fabrication presets and independent v3 material and stock records.
+Recreate earlier fabrication presets. Existing v3 material and stock entries are retained. Unsupported transfers are
 rejected before the library changes.
 
 Profiles use SolidCraft per-user storage, shared across projects. The library
@@ -198,7 +198,7 @@ Run checks the fitted solids for interference, colors affected bodies red, and r
 
 ## Stock and nesting
 
-Choose a material-thickness profile and stock-sheet preset or enter custom dimensions. Custom dimensions default to 400 × 400 mm. Fixed preserves the exact dimensions and rejects any part that cannot fit. Automatic treats both dimensions as minimums. It checks permitted orientations and adds both edge margins, choosing the smaller sheet area when growth is needed. The layout summary reports requested and actual dimensions. Both material and stock must allow a quarter turn. Part splitting is disabled. Part spacing and edge margins apply during packing.
+Choose a material-thickness profile and stock-sheet preset or enter custom dimensions. Custom dimensions default to 400 × 400 mm. Fixed preserves the exact dimensions and rejects any part that cannot fit after permitted rotation and optional splitting. Automatic treats both dimensions as minimums. It checks permitted orientations and adds both edge margins, choosing the smaller sheet area when growth is needed. The layout summary reports requested and actual dimensions. Both material and stock must allow a quarter turn. With [splitting enabled](HOW_TO.md#split-an-oversized-part), an oversized island can become up to ten pieces. The planner tests compensated dimensions and feasible seams, preserves openings, and nests only the final pieces. Each pair shares a seam ID. DXF keeps optional alignment arrows on ENGRAVE_GUIDES and seam identifiers on SEAM_IDS. Assembly checks and guides place the children before the assembled parent. Signed interference requires review. Part spacing and edge margins apply during packing.
 
 **Rectangles** compares row packing with free-rectangle placements at 0°
 or 90°. It also tries groups of four matching parts with alternate rotations.

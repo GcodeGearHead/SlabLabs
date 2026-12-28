@@ -1444,6 +1444,252 @@ fn read_cut_section(
     section
 }
 
+// Coordinates are (normal displacement, distance along the nominal seam).
+pub(super) struct Mate {
+    pub paths: [Vec<[f64; 2]>; 2],
+    pub extent: f64,
+    pub flat_ends: bool,
+}
+pub(super) struct JointRules {
+    pub order: Vec<&'static str>,
+    pub choice: String,
+    pub review: bool,
+    pub kerf: f64,
+    pub min_piece: f64,
+    t: f64,
+    fit: f64,
+    feature: f64,
+    wall: f64,
+    clearance: f64,
+    width: f64,
+    depth: f64,
+    head: f64,
+    neck: f64,
+    reach: f64,
+    grain: String,
+    timber: bool,
+    foam: bool,
+}
+
+impl JointRules {
+    pub fn new(p: &Value, t: f64) -> Result<Self, PluginError> {
+        let choice = p
+            .get("split_joint")
+            .map_or("Automatic", |x| x.as_str().unwrap_or(""));
+        let material = p["material_type"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let timber = matches!(material.as_str(), "solid timber" | "timber" | "solid wood");
+        let mut unknown = false;
+        let mut order = match material.as_str() {
+            "plywood" | "birch plywood" => vec!["Finger", "Puzzle", "Butt"],
+            "mdf" | "cardboard" => vec!["Finger", "Butt", "Puzzle"],
+            "acrylic" => vec!["Butt", "Puzzle", "Finger"],
+            "foam board" | "foamboard" => vec!["Butt", "Finger"],
+            _ if timber => vec!["Finger", "Butt", "Puzzle"],
+            _ => {
+                unknown = true;
+                vec!["Butt"]
+            }
+        };
+        let requested = if choice == "Automatic" {
+            p["preferred_joint"].as_str().unwrap_or("")
+        } else {
+            choice
+        };
+        if let Some(name) = ["Finger", "Puzzle", "Butt"]
+            .into_iter()
+            .find(|&j| j == requested)
+        {
+            let allowed = unknown || order.contains(&name);
+            if choice != "Automatic" {
+                order.clear()
+            }
+            if allowed {
+                order.retain(|&j| j != name);
+                order.insert(0, name)
+            }
+        } else if choice != "Automatic" {
+            return Err(invalid(
+                "split_joint",
+                "Choose Automatic, Butt, Finger or Puzzle.",
+            ));
+        }
+        let dim = |key, default| -> Result<f64, PluginError> {
+            let v = nonnegative(p, key, 0.)?;
+            Ok(if v == 0. { default } else { v })
+        };
+        let fit = number(p, "fit_tolerance_mm", 0.)?;
+        let feature = nonnegative(p, "minimum_feature_mm", 0.)?;
+        let wall = nonnegative(p, "minimum_wall_mm", 0.)?;
+        let clearance = nonnegative(p, "minimum_clearance_mm", 0.)?;
+        let min_piece = nonnegative(p, "minimum_piece_mm", 0.)?;
+        let grain = p["grain_direction"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        Ok(Self {
+            order,
+            choice: choice.into(),
+            review: unknown || fit < 0. || [feature, wall, clearance, min_piece].contains(&0.),
+            kerf: path_kerf(p)?,
+            t,
+            fit,
+            feature,
+            wall,
+            clearance,
+            min_piece,
+            width: dim("split_finger_width_mm", 2. * t)?,
+            depth: dim("split_finger_depth_mm", 2. * t)?,
+            head: dim("split_puzzle_head_mm", 3. * t)?,
+            neck: dim("split_puzzle_neck_mm", 2. * t)?,
+            reach: dim("split_puzzle_reach_mm", 4. * t)?,
+            timber,
+            foam: matches!(material.as_str(), "foam board" | "foamboard"),
+            grain,
+        })
+    }
+    pub fn guard(&self) -> f64 {
+        self.wall.max(self.clearance).max(EPSILON * 2.) + self.kerf
+    }
+    pub fn extent(&self, j: &str) -> f64 {
+        match j {
+            "Finger" => self.depth / 2.,
+            "Puzzle" => self.reach + self.fit.max(0.) / 2.,
+            _ => 0.,
+        }
+    }
+    pub fn mate(&self, j: &str, len: f64, axis: usize) -> Option<Mate> {
+        if len <= self.feature.max(self.kerf) + EPSILON {
+            return None;
+        }
+        let paths = match j {
+            "Butt" => [vec![[0., 0.], [0., len]], vec![[0., 0.], [0., len]]],
+            "Finger" => {
+                if self.timber
+                    && !matches!(
+                        (self.grain.as_str(), axis),
+                        ("x" | "horizontal" | "along x", 0) | ("y" | "vertical" | "along y", 1)
+                    )
+                {
+                    return None;
+                }
+                self.fingers(len)?
+            }
+            "Puzzle" if !self.foam => self.puzzle(len)?,
+            _ => return None,
+        };
+        Some(Mate {
+            paths,
+            extent: self.extent(j),
+            flat_ends: j == "Finger",
+        })
+    }
+    fn fingers(&self, len: f64) -> Option<[Vec<[f64; 2]>; 2]> {
+        let min = (1.5 * self.t).max(self.feature).max(self.kerf + EPSILON);
+        if self.depth <= self.kerf || self.depth < self.feature || self.width < min {
+            return None;
+        }
+        let mut counts: Vec<usize> = (2..=((len / min).floor() as usize).min(256))
+            .step_by(2)
+            .collect();
+        counts.sort_by(|&a, &b| {
+            (len / a as f64 - self.width)
+                .abs()
+                .total_cmp(&(len / b as f64 - self.width).abs())
+        });
+        for n in counts {
+            let w = len / n as f64;
+            let end = w - (n - 2) as f64 * self.fit / 4.;
+            if end - self.fit.abs() / 4. < min - EPSILON || (n > 2 && w + self.fit < min - EPSILON)
+            {
+                continue;
+            }
+            let paths = [1., -1.].map(|role| {
+                let mut path = Vec::with_capacity(n * 2);
+                let mut y = 0.;
+                for i in 0..n {
+                    let sign = if i % 2 == 0 { 1. } else { -1. };
+                    let x = sign * self.depth / 2.;
+                    path.push([x, y]);
+                    y += if i == 0 || i == n - 1 {
+                        end - sign * role * self.fit / 4.
+                    } else if sign == role {
+                        w
+                    } else {
+                        w + self.fit
+                    };
+                    path.push([x, if i == n - 1 { len } else { y }]);
+                }
+                path
+            });
+            return Some(paths);
+        }
+        None
+    }
+
+    fn puzzle(&self, len: f64) -> Option<[Vec<[f64; 2]>; 2]> {
+        let root = self.t / 2.;
+        let centre = self.reach - self.head / 2.;
+        let span = self.head.max(self.neck + 2. * root) + self.fit.max(0.);
+        let pitch = 8. * self.t;
+        let clear = (2. * self.t).max(self.guard());
+        if self.neck >= self.head
+            || self.neck + self.fit.min(0.) < self.feature.max(self.kerf + EPSILON)
+            || root <= self.kerf / 2.
+            || centre <= root + span / 2.
+            || span + 2. * clear > len + EPSILON
+        {
+            return None;
+        }
+        let count = if pitch - span < self.guard() {
+            1
+        } else {
+            1 + ((len - 2. * clear - span) / pitch).floor() as usize
+        };
+        if count > 32 {
+            return None;
+        }
+        let mut paths = [vec![[0., 0.]], vec![[0., 0.]]];
+        for i in 0..count {
+            let y = (len - (count - 1) as f64 * pitch) / 2. + i as f64 * pitch;
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            for (side, path) in paths.iter_mut().enumerate() {
+                let off = if i % 2 == side { 0. } else { self.fit / 2. };
+                let radius = self.head / 2. + off;
+                let half = self.neck / 2. + off;
+                let mut flank = Vec::new();
+                for k in 0..=16 {
+                    let a = k as f64 * std::f64::consts::FRAC_PI_2 / 16.;
+                    flank.push([root * (1. - a.cos()), -half - root + root * a.sin()]);
+                }
+                let run = centre - root;
+                for k in 0..20 {
+                    let u = k as f64 / 20.;
+                    let v = 1. - u;
+                    let x = root
+                        + run * (v * v * v / 3. + 1.5 * v * v * u + 1.75 * v * u * u + u * u * u);
+                    flank.push([x, -half - (radius - half) * u * u * (3. - 2. * u)]);
+                }
+                let map = |[x, h]: [f64; 2]| [sign * x, y + h];
+                path.extend(flank.iter().copied().map(map));
+                for k in 0..=64 {
+                    let a = (k as f64 / 64. - 0.5) * std::f64::consts::PI;
+                    path.push(map([centre + radius * a.cos(), radius * a.sin()]));
+                }
+                path.extend(flank.into_iter().rev().map(|[x, h]| map([x, -h])));
+            }
+        }
+        for path in &mut paths {
+            path.push([0., len])
+        }
+        Some(paths)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
