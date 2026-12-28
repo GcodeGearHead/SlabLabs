@@ -1,3 +1,19 @@
+# SlabLabs 0.6.54 (pending release)
+
+SlabLabs can now split oversized sections across fixed sheets and carry the pieces through nesting, export and assembly.
+
+- Preview numbered Butt, Finger and Puzzle joints, inspect alternatives and override the selected seam.
+- Nest up to ten pieces per original island. Automatic stock sizing continues to grow the sheet without splitting.
+- Match piece and seam IDs across DXFs and the assembly guide. Optional paired Butt arrows use the separate ENGRAVE_GUIDES layer.
+- Join pieces before inserting their parent. Puzzle joints seat perpendicular to the sheet face.
+- Review split jobs before exporting. Changes to the design or fabrication settings require a fresh review.
+
+**Upgrading** — Recreate fabrication presets in v4. Existing v3 material and stock records remain supported.
+
+**Known limitations** — SolidCraft CLI 0.75.0 still reports invalid paths in three angled Cat cases and unsupported splines in five concave cases. Check the preview and test-fit scrap before cutting. Interactive desktop and physical joint validation remain pending.
+
+See [How To](https://github.com/GcodeGearHead/SlabLabs/blob/main/HOW_TO.md#split-an-oversized-part) and [calibration assets](https://github.com/GcodeGearHead/SlabLabs/tree/main/assets/calibration).
+
 # SlabLabs 0.6.52
 
 Choose **SlabLabs** or **External** under **Manufacturing → Kerf compensation**. Both use the widest projections through the stock for angled slots and apply signed fit once. SlabLabs offsets outside edges, holes and slot walls for the measured laser kerf. Disable kerf in CAM for these files. With External, set the kerf in CAM instead. Uncalibrated kerf and fit default to zero.

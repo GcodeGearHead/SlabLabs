@@ -1,5 +1,7 @@
 # Stacked slicing — 0.6.36 test build
 
+For 0.6.54 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
+
 Phase 3, T009–T014. SolidCraft CLI 0.66.0 on Windows, 5,000 host calls. The focused
 Rust tests (`cargo test stacked_tests`) passed 3/3. All 19 Rust tests passed. The ZIP
 passed package inspection and all 53 host cases passed with no skips. Follow the

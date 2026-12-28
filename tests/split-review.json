@@ -1,0 +1,56 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "sheet_width_mm": 80,
+    "sheet_height_mm": 80,
+    "sheet_margin_mm": 5,
+    "sheet_sizing": "Fixed",
+    "rotation_z_deg": 0,
+    "acknowledge_warnings": false,
+    "export_combined": true,
+    "rotation_x_deg": 90,
+    "split_parts": true,
+    "split_joint": "Automatic",
+    "material_type": "Plywood",
+    "create_editable_layout": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "split_seams": [
+          {
+            "id": "A-1-J1",
+            "joint": "Finger",
+            "pieces": [
+              "A-1-S1",
+              "A-1-S2"
+            ],
+            "arrows": false,
+            "sizes_mm": [
+              [
+                53,
+                60
+              ],
+              [
+                53,
+                60
+              ]
+            ]
+          }
+        ],
+        "part_labels": [
+          "A-1-S1",
+          "A-1-S2"
+        ],
+        "sections_written": 2,
+        "export_review": {
+          "status": "review"
+        },
+        "files": []
+      }
+    }
+  }
+}

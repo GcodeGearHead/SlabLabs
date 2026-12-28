@@ -1,5 +1,7 @@
 # Support and questions
 
+For [split jobs](HOW_TO.md#split-an-oversized-part), include the sheet size, margins, rotation permissions, material limits, fit, kerf mode and numbered seam summary from Messages. Remove private names before sharing. [Known CLI compatibility cases](tests/split-planning.md#known-limitations).
+
 Use the channel that best matches what you need. This repository is a volunteer-maintained project, so response times may vary.
 
 ## I need help using the plugin
