@@ -5,7 +5,6 @@
     "profile_action": "Save and slice",
     "profile_kind": "material",
     "profile_name": "Birch",
-    "preferred_joint": "Finger",
     "material_thickness_mm": 6,
     "distribution": "count",
     "slice_count": 3,

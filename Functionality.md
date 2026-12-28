@@ -1,6 +1,6 @@
 # Functionality
 
-This guide covers SlabLabs 0.6.55. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+This guide covers SlabLabs 0.6.58. For installation and a quick start, see the [README](README.md#download-and-install). For planned work, see the [roadmap](ROADMAP.md#next-planned-feature-timeline).
 
 ## Regeneration and ownership
 
@@ -69,12 +69,11 @@ summary. Enter a verified limit in custom settings if you have one.
    **Replace** and confirm. Use separate folders. An existing export filename
    may be overwritten.
 
-Material stores thickness, compensation mode, kerf, signed fit, minimums, joint preference, grain,
+Material stores thickness, compensation mode, kerf, signed fit, minimums, grain,
 rotation and notes. Stock stores dimensions, sizing mode, margin, clearance and rotation. Stock records require an explicit sizing mode.
 The larger clearance wins. Both records must allow rotation. Zero means an
 unspecified optional wall, feature or piece limit. Applying such a material
-requires advisory review before file output. **Preferred joint** offers Automatic, Butt, Finger and Puzzle. Other preserves custom names from earlier versions. Grain and joint preferences are
-metadata for future operations. Set rotation off to lock orientation.
+requires advisory review before file output. Under **Split oversized parts**, **Joint** offers Automatic, Butt, Finger and Puzzle. Legacy material preferences are ignored. Set rotation off to lock orientation.
 
 A preset embeds both snapshots plus slice sets, sizing, hollowing, dowels,
 insertion checks, nesting and split configuration. Per-seam overrides stay with the current design.
@@ -91,9 +90,11 @@ is capped at 65,000 compact JSON bytes and 250 records per type. If storage is u
 
 In **Setup**, choose a SolidCraft body. When the design contains multiple bodies, enter the intended body’s name. The plugin sections solids and meshes. For dense meshes, use SolidCraft’s **Reduce Mesh** and select the reduced copy. For an open or invalid mesh, try **Convert Mesh** with **Repair** if your host version offers that option. [SolidCraft mesh commands](https://github.com/tangency-labs/solidcraft/blob/main/docs/features.md#mesh)
 
-To hollow a solid, enable **Hollow model before slicing**, pick the faces to remove, and set the inward wall thickness. The resulting section profiles preserve cavity openings. Convert a mesh to a solid before hollowing. Under **Scaling**, choose **Uniform** to set the solid’s longest dimension or **Per axis** to set X, Y, and Z independently. Scaling uses the original bounding-box center and runs after hollowing, so it also changes the wall thickness.
+To hollow a solid, enable **Hollow model before slicing**, pick the faces to remove, and set the inward wall thickness. The resulting section profiles preserve cavity openings. Convert a mesh to a solid before hollowing. Under **Setup → Final model size**, choose **Uniform** to set the solid’s longest dimension or **Per axis** to set X, Y, and Z independently. Scaling uses the original bounding-box center and runs after hollowing, so it also changes the wall thickness.
 
 ## Slice directions and section recovery
+
+**The Slabs** groups both sets of slice controls and the dowel option. **Advanced** starts folded and retains the profile repair limit. **Manufacturing → Laser-Cut** defaults on. Switching it off selects the CNC placeholder and prevents preview, model edits, library actions and output until Laser-Cut is selected again.
 
 Confirm the document is in millimetres. SlabLabs rejects
 unknown units, malformed numeric settings and bounds too far from the origin to resolve
@@ -133,7 +134,7 @@ If a slot would remove a wall, overlap another slot or sever a part, the
 planner skips both cuts. If SolidCraft reports a split or removed body during
 cutting, the operation stops. Adjust spacing, angles or fit before retrying.
 
-- **Dowels.** With only one direction active, enable dowel connections in **Setup**. The planner tries to fit two spaced round holes per island and shares indexing locations across neighboring slices where possible. If an island cannot meet those conditions, it remains in the output and is identified in the warnings.
+- **Dowels.** With only one direction active, enable dowel connections in **The Slabs**. The planner tries to fit two spaced round holes per island and shares indexing locations across neighboring slices where possible. If an island cannot meet those conditions, it remains in the output and is identified in the warnings.
 - **Half-laps.** For each mating island pair, the plugin divides the shared material along the intersection line into equal lengths, excluding holes and gaps. It cuts complementary slots from opposite ends to the split. The planner tests both entry orientations and can choose separate entry sides for disconnected bodies. Slots on one body keep a common entry side. A valid slot needs walls at its end, must leave its island connected, and must preserve stock needed by other joints.
 - **Kerf and fit.** The fitted solid includes the signed fit once. At an oblique crossing, use the widest limits of the original slot and both face projections. **SlabLabs** offsets outside edges outward and internal edges inward by half the full kerf. This includes slots open to the perimeter. **External** keeps the fitted boundaries for CAM. Nesting checks cut paths against stock and spacing. Utilization uses the fitted material area. See [measurements](tests/compensation.md).
 
@@ -198,7 +199,7 @@ Run checks the fitted solids for interference, colors affected bodies red, and r
 
 ## Stock and nesting
 
-Choose a material-thickness profile and stock-sheet preset or enter custom dimensions. Custom dimensions default to 400 × 400 mm. Fixed preserves the exact dimensions and rejects any part that cannot fit after permitted rotation and optional splitting. Automatic treats both dimensions as minimums. It checks permitted orientations and adds both edge margins, choosing the smaller sheet area when growth is needed. The layout summary reports requested and actual dimensions. Both material and stock must allow a quarter turn. With [splitting enabled](HOW_TO.md#split-an-oversized-part), an oversized island can become up to ten pieces. The planner tests compensated dimensions and feasible seams, preserves openings, and nests only the final pieces. Each pair shares a seam ID. DXF keeps optional alignment arrows on ENGRAVE_GUIDES and seam identifiers on SEAM_IDS. Assembly checks and guides place the children before the assembled parent. Signed interference requires review. Part spacing and edge margins apply during packing.
+Choose a material-thickness profile and stock-sheet preset or enter custom dimensions. Custom dimensions default to 400 × 400 mm. Fixed preserves the exact dimensions and rejects any part that cannot fit after permitted rotation and optional splitting. Automatic treats both dimensions as minimums. It checks permitted orientations and adds both edge margins, choosing the smaller sheet area when growth is needed. The layout summary reports requested and actual dimensions. Both material and stock must allow a quarter turn. With [splitting enabled](HOW_TO.md#split-an-oversized-part), an oversized island can become up to ten pieces. The planner tests compensated dimensions and feasible seams, preserves openings, and nests only the final pieces. Each pair shares a seam ID. Assembly step 0 shows only the selected fitted pair in 3D. The guide shows available Butt arrows even when engraving is off. DXF keeps optional alignment arrows on ENGRAVE_GUIDES and seam identifiers on SEAM_IDS. Assembly checks and guides place the children before the assembled parent. Negative fit on a Finger or Puzzle seam triggers review even without guide export or insertion checking. Part spacing and edge margins apply during packing.
 
 **Rectangles** compares row packing with free-rectangle placements at 0°
 or 90°. It also tries groups of four matching parts with alternate rotations.
@@ -243,7 +244,6 @@ File export options start off and can be selected independently. The filenames u
 
 | Option | Output |
 |---|---|
-| Separate DXF files | One `<prefix>-sheet-NNN.dxf` per stock sheet. |
 | Combined DXF with all sheets | `<prefix>-all-sheets.dxf`, with the sheets laid out side by side in model space and a sheet-to-model map. |
 | ZIP of separate DXFs | `<prefix>.zip`, containing the per-sheet DXFs. |
 | 2D layout preview (SVG) | `<prefix>-layout.svg`, a browser-viewable layout with sheet margins, part labels, and utilization. Enable only this file option to write just the SVG. |
@@ -260,4 +260,4 @@ DXF uses red `OUTLINE` for exterior cuts, blue `HOLES` for openings and dowel ho
 - Interlock checks cover connectivity, rejected slots, thin remaining stock, and solid interference. Straight insertion checks are optional without a guide. Structural strength verification remains open. Parallel directions generate no slots.
 - Preview stepping is manual. Tool clearance and support under load remain unverified.
 - Contour nesting uses a bounded search and can miss tighter layouts. Open the SVG layout preview in a browser.
-- Radial slicing around a configurable vertical axis is the next construction mode. Curved slicing, folded panels, angled 3D slices, and sliced STL/OBJ export remain planned. See the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+- Radial slicing around a configurable vertical axis is planned for **The Slabs**. Curved slicing, folded panels, angled 3D slices, and sliced STL/OBJ export remain planned. See the [roadmap](ROADMAP.md#next-planned-feature-timeline).

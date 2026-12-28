@@ -1,0 +1,11 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "laser_cut": false,
+    "export_combined": true
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

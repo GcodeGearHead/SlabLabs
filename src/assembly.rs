@@ -328,6 +328,7 @@ pub(super) fn guide(
         rod,
         warning,
         errors,
+        &BTreeMap::new(),
         &[],
     )
 }
@@ -341,6 +342,7 @@ pub(super) fn guide_steps(
     rod: Option<f64>,
     warning: &str,
     errors: bool,
+    guide_only: &BTreeMap<String, DxfPart>,
     steps: &[Value],
 ) -> String {
     let mut html = String::from(include_str!("assembly.html"));
@@ -390,10 +392,20 @@ pub(super) fn guide_steps(
         .flat_map(|sheet| &sheet.placements)
         .map(|p| &p.part)
         .filter(|p| p.entities.iter().any(|e| e.layer == "ENGRAVE_GUIDES"))
+        .chain(guide_only.values())
         .map(|p| (p.label.as_str(), p))
         .collect();
-    if !marked.is_empty() {
+    if !guide_only.is_empty() {
+        html.push_str("<p><strong>Guide only</strong> · Orange arrows show how the Butt edges meet. No arrows were added to the DXF. Turn the pieces as shown and align the opposing tips.</p>");
+    } else if !marked.is_empty() {
         html.push_str("<p><strong>Orange arrows</strong> show the optional alignment marks on the labeled face. Turn each part as indicated, then line up the opposing arrow tips at the seam.</p>");
+    }
+    if steps.iter().any(|s| {
+        s["joint"] == "Butt"
+            && s["parent"].is_string()
+            && !marked.contains_key(s["part"].as_str().unwrap_or_default())
+    }) {
+        html.push_str("<aside>Some Butt arrows could not be placed safely. Match the seam IDs instead.</aside>");
     }
     let mut stock = BTreeMap::new();
     for (s, sheet) in sheets.iter().enumerate() {

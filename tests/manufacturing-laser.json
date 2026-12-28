@@ -1,0 +1,25 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 20,
+    "omit_slices_a": "2,5-6",
+    "nesting_method": "contours",
+    "create_editable_layout": true,
+    "laser_cut": true,
+    "export_combined": true,
+    "export_zip": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "sheets": 2,
+        "files": [
+          "slice-all-sheets.dxf",
+          "slice.zip"
+        ]
+      }
+    }
+  }
+}

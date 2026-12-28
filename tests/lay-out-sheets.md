@@ -2,6 +2,44 @@
 
 For 0.6.55 split jobs, guide order and v4 preset transfers, see [split job checks](split-planning.md). The earlier results below describe their tested builds.
 
+## Phase 11C · Split calibration and review
+
+Verified from main at `3a087ba6` with the Phase 11C regression tests on Windows build 26200, Ryzen 7 4800H, Rust 1.100.1 and SolidCraft CLI 0.75.0. The official v0.6.55 WASM was reproduced with the LF manifest. The [ZIP](../dist/slablabs.zip) retained SHA-256 `d60cdcb763620d21da8237c6efedab0c45e807aa873390a65ea547919f3018c1`. No runtime or permission change.
+
+Run `cargo test --lib split_tests` and compare the [3 mm reference](../assets/calibration/README.md) at 1:1. The full-path test uses a 60 × 60 parent with 48 × 70 usable, rotation locked. Both sides of all 14 CUT outlines matched in External mode within 0.001 mm after translation. The same straight Butt pair was checked at all three fits. With SlabLabs compensation and 0.20 mm kerf, each edge moved 0.100 mm outward along its normal within 0.001 mm. Compare path offsets before measuring cut material.
+
+| Nominal or fitted dimension in mm | −0.10 fit | Zero fit | +0.10 fit |
+| --- | ---: | ---: | ---: |
+| Butt width, each side | 30 | 30 | 30 |
+| Finger interior socket | 5.90 | 6.00 | 6.10 |
+| Finger terminal projection / socket | 6.225 / 6.175 | 6.000 / 6.000 | 5.775 / 5.825 |
+| Finger span on both sides | 60 | 60 | 60 |
+| Puzzle head socket | 8.90 | 9.00 | 9.10 |
+
+Expected and observed paths agreed. At +1 mm the ten-segment proposal would give a 3.75 mm end below the 4.5 mm minimum. Eight segments were used instead.
+
+| Check | Expected and observed |
+| --- | --- |
+| [Box](box_reference.sc), one 100 × 60 slice, 70 × 70 usable, zero fit and kerf | Centred mates measured 50 × 60 Butt, 53 × 60 Finger and 62 × 60 Puzzle. No trial record or prompt. |
+| Ø8 centre hole, 3 mm clearance | The 50 mm Finger seam was excluded. The selected 40 mm seam preserved one hole. |
+| Cap and interruption | 700 × 60 gave ten 70 mm pieces. 701 × 60 failed. The packaged box passed at 20 mm sheet width and failed at 19.9 with rotation locked. A cap of two at 50 mm stock failed. A zero search budget returned an interruption. Automatic sizing left the part whole. |
+| Optional engraving | Only enabled Butt exported six ENGRAVE_GUIDES lines. All six matched the rotated sheet positions within 0.001 mm. The outline data was unchanged. Each combined file carried two seam labels. |
+| Review and transfer | Applying Finger or Puzzle to a previously approved Butt seam changed the revision and withheld files. Two isolated CLI installations retained 14 material, 7 stock and 58 preset settings across restarts. Overrides and approvals stayed local. Preset v3 was rejected without replacing v4. |
+
+All 63 Rust tests passed. Formatting, WASM and ZIP checks passed. The host suite passed 87 of 95 including all 13 split-related cases at a 5,000-call ceiling. The [eight existing failures](split-planning.md#known-limitations) remain separate from SC-03. See [assembly and desktop evidence](follow-assembly-steps.md#phase-11c--split-assembly). Physical fit and strength remain unverified.
+
+## Phase 11C · SC-03 nesting comparisons
+
+Run `cargo test --lib sc03_fixed_stock_comparisons -- --nocapture`. Both passes use the same ordered outlines, 120 × 120 mm fixed stock, 5 mm margins, 2 mm clearance, zero kerf and fit, and no rotation. Utilization is material area divided by total full sheet area. All dimensions below are in mm.
+
+| Job | Expected sheets, rectangle / contour | Observed | Utilization | Minimum gap | Inventory in each pass |
+| --- | --- | --- | --- | --- | --- |
+| Rect-8 | 2 / ≤2 | 2 / 2 | 69.44% / 69.44% | 2 / 2 | Rect-8-1 through -8, four per sheet |
+| Triangle-4 | 4 / ≤3 | 4 / 2 | 34.72% / 69.44% | single / 2.652 | Triangle-4-1 through -4, one then two per sheet |
+| Concave-4 | 4 / 4 | 4 / 4 | 35.42% / 35.42% | single / single | Concave-4-1 through -4, one per sheet |
+
+Rect-8 uses 50 × 50 squares. Triangle-4 alternates the lower-left and upper-right halves of a 100 × 100 square along the descending diagonal. Concave-4 uses that square with a 70 × 70 top-right notch. Single means no second part on the same sheet. Each run had zero missing or duplicate IDs, overlaps, clearance failures or margin violations. All minimum margins were 5 mm. The independent edge checks allow 0.000001 mm numerical error. Triangle-4 saved two sheets. These flat Rust fixtures bypass CAD section extraction, so they do not resolve the separate spline import failures.
+
 Use the [reference jobs](reference-jobs.md) with a fresh source copy per run.
 Use SolidCraft CLI with a 5,000-call ceiling as in the
 [package checks](generate-parts.md). Compare 0.6.37 with the candidate.

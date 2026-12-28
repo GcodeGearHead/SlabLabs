@@ -1,7 +1,6 @@
 use super::*;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
-const MANUAL: &str = "Manual only. SolidCraft change listeners are read-only. Preview is temporary. Run rebuilds from the current source.";
 thread_local! {static SERIES:std::cell::Cell<usize>=const{std::cell::Cell::new(1)};}
 pub(super) fn label(name: String) -> String {
     let n = SERIES.get();
@@ -224,10 +223,6 @@ fn stamp(old: &Value, design: &Value) -> String {
     digest(&json!([old, design["revision"]]))
 }
 pub(super) fn defaults(patches: &mut serde_json::Map<String, Value>) {
-    patches.insert(
-        "regeneration".into(),
-        json!({"choices":["Manual"],"enabled":false,"hint":MANUAL}),
-    );
     patches.insert("output_action".into(),json!({"choices":["Generate as new","Cancel"],"hint":"Replacement unavailable without a verified previous result."}));
     patches.insert("replace_revision".into(), json!({"visible":false}));
     patches.insert("confirm_replace".into(), json!({"visible":false}));
