@@ -1,0 +1,39 @@
+{
+  "entry": "stack",
+  "design": "assembly-reorder.sc",
+  "params": {
+    "size_mode": "Original",
+    "distribution": "count",
+    "slice_count": 4,
+    "omit_slices_a": "1,4",
+    "rotation_x_deg": 0,
+    "rotation_y_deg": 0,
+    "rotation_z_deg": 90,
+    "set2_enabled": true,
+    "set2_distribution": "count",
+    "set2_slice_count": 4,
+    "omit_slices_b": "1,4",
+    "set2_rotation_x_deg": -90,
+    "set2_rotation_y_deg": 0,
+    "set2_rotation_z_deg": 0,
+    "material_thickness_mm": 3,
+    "kerf_mm": 0,
+    "fit_tolerance_mm": 0,
+    "find_assembly_order": true,
+    "export_assembly": true,
+    "create_editable_layout": false,
+    "file_prefix": "reorder"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "assembly_reorder": {"status": "reordered"},
+        "part_labels": ["A-2", "A-3", "B-2.1", "B-2.2", "B-3"],
+        "assembly_steps": ["A-2", "A-3", "B-2.2", "B-2.1", "B-3"],
+        "insertion": {"clear": true, "issues": []},
+        "files": ["reorder-assembly.html"]
+      }
+    },
+    "files": ["exports/reorder-assembly.html"]
+  }
+}

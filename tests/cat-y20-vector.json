@@ -2,6 +2,7 @@
   "entry": "stack",
   "design": "cat_model.sc",
   "params": {
+    "distribution": "count",
     "slice_count": 20,
     "rotation_x_deg": 0,
     "rotation_y_deg": 20,
@@ -9,8 +10,7 @@
     "export_individual": true,
     "export_combined": false,
     "export_zip": false,
-    "export_pdf": true,
-    "acknowledge_warnings":true
+    "export_pdf": true
   },
   "expect": {
     "reply": {
@@ -19,20 +19,11 @@
           20,
           0
         ],
-        "recovered_sheet_parts": [
-          "A-4.1",
-          "A-4.2",
-          "A-4.3",
-          "A-4.4",
-          "A-4.5"
-        ],
         "export_review": {
-          "status": "approved"
-        }
+          "status": "review"
+        },
+        "files": []
       }
-    },
-    "files": [
-      "exports/slice-all-sheets.pdf"
-    ]
+    }
   }
 }

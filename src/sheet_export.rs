@@ -1,8 +1,8 @@
 use std::fmt::Write;
 
 use super::{
-    PackSheet, PluginError, boundary_segments, distance2, invalid, placement_point,
-    utilization_percent,
+    BoundarySegment, PackSheet, PluginError, boundary_segments, distance2, invalid,
+    placement_point, utilization_percent,
 };
 
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
@@ -37,6 +37,41 @@ impl Label {
 struct Sheet {
     cuts: Vec<(bool, Cut)>,
     labels: Vec<Label>,
+}
+
+pub(super) fn cut_rings(
+    mut edges: Vec<BoundarySegment>,
+) -> Result<Vec<Vec<[f64; 2]>>, &'static str> {
+    let mut rings = Vec::new();
+    while let Some(edge) = edges.pop() {
+        let mut vertices = vec![edge.a];
+        let mut end = edge.b;
+        while distance2(edge.a, end) > 1e-10 {
+            vertices.push(end);
+            let index = edges
+                .iter()
+                .position(|next| distance2(next.a, end) <= 1e-10 || distance2(next.b, end) <= 1e-10)
+                .ok_or("unmatched endpoints")?;
+            let next = edges.swap_remove(index);
+            end = if distance2(next.a, end) <= 1e-10 {
+                next.b
+            } else {
+                next.a
+            };
+        }
+        let area: f64 = vertices[1..]
+            .windows(2)
+            .map(|p| {
+                let [x, y] = edge.a;
+                (p[0][0] - x) * (p[1][1] - y) - (p[0][1] - y) * (p[1][0] - x)
+            })
+            .sum();
+        if vertices.len() < 3 || !area.is_finite() || area == 0.0 {
+            return Err("degenerate loop");
+        }
+        rings.push(vertices);
+    }
+    Ok(rings)
 }
 
 pub(super) struct Layout<'a> {
@@ -90,31 +125,14 @@ impl<'a> Layout<'a> {
                             },
                         ));
                     }
-                    let mut edges =
+                    let edges =
                         boundary_segments(entities().filter(|entity| entity.kind != "CIRCLE"))?;
-                    while let Some(edge) = edges.pop() {
-                        let mut vertices = vec![edge.a, edge.b];
-                        let mut end = edge.b;
-                        while distance2(edge.a, end) > 1e-10 {
-                            let index = edges
-                                .iter()
-                                .position(|next| {
-                                    distance2(next.a, end) <= 1e-10
-                                        || distance2(next.b, end) <= 1e-10
-                                })
-                                .ok_or_else(path_error)?;
-                            let next = edges.swap_remove(index);
-                            end = if distance2(next.a, end) <= 1e-10 {
-                                next.b
-                            } else {
-                                next.a
-                            };
-                            vertices.push(end);
-                        }
-                        vertices.pop();
-                        if vertices.len() < 3 {
-                            return Err(path_error());
-                        }
+                    for vertices in cut_rings(edges).map_err(|why| {
+                        invalid(
+                            "section",
+                            format!("Part {} has an invalid {layer} cut path: {why}", part.label),
+                        )
+                    })? {
                         sheet.cuts.push((
                             hole,
                             Cut::Polygon(

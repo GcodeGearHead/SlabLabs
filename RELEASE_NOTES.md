@@ -1,3 +1,17 @@
+# SlabLabs 0.6.59
+
+### Changes since v0.6.58
+
+- **Radial and Spline** add ribs around a vertical axis and slices along an editable sketch path. Radial and planar Spline jobs start with one slotted support, with an option for more.
+- **Assembly** adds numbered joint inspection, material-specific weak-connection and dowel checks, and alternative assembly ordering when the original insertion sequence is blocked.
+- **Export** repairs closed paths for the angled Cat and spline fixtures. Stock width and height appear for **Fixed** sheet sizing. **Preview seam number** identifies the active pair.
+
+### Installation
+
+Install **slablabs.zip** in the latest SolidCraft release. [How to use SlabLabs](HOW_TO.md)
+
+Desktop checks passed for the new assembly tools, Radial and Spline, and seam selection. Radial and Spline physical dry fits are pending.
+
 # SlabLabs 0.6.58
 
 ### Changes since v0.6.55

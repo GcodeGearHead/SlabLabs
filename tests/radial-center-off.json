@@ -1,0 +1,10 @@
+{
+  "entry": "stack",
+  "design": "rib-8.sc",
+  "params": {"slice_mode":"Radial","radial_axis_x_mm":10,"radial_center_support":false,"create_editable_layout":false},
+  "expect": {"reply":{"result":{
+    "radial":{"center_slice":null},
+    "assembly_steps":["R-1","R-2","R-3","R-4","R-5","R-6","R-7","R-8"],
+    "insertion":{"clear":true,"steps":8},"files":[]
+  }}}
+}

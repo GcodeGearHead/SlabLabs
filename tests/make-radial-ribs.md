@@ -1,0 +1,32 @@
+# Phase 15 radial ribs
+
+## Acceptance fixtures
+
+- **Rib-8** is a radius 50 mm, height 60 mm cylinder centered on world X/Y 0/0. With a vertical axis at X/Y 10/0 and eight ribs starting at 0°, expect R-1 through R-8 at 45° intervals and one center slice, C-1, at Z 0. At 3 mm stock, C-1 should have eight slots and each rib should have one matching slot that opens at its inner edge. The guide and Preview should start with C-1 and then seat each rib inward.
+- **Miss-8** removes a sector centered on the 315° ray while leaving material at the axis. R-8 must remain a named miss at 315°. Fabrication must fail until R-8 is explicitly excluded and the remaining assembly checks clear. C-1 should then have seven slots.
+- Move the axis to X/Y 60/0 on Rib-8. Fabrication must fail even if some radial half-planes still intersect material.
+
+## Desktop test
+
+1. In SolidCraft, open **Preferences → Plugins → Install plugin** and replace SlabLabs with the local `dist/slablabs.zip`. Use the usual 5,000 host-call ceiling and a write-enabled exports folder.
+2. Open `rib-8.sc`. Open SlabLabs, restore defaults, and use **Setup → Body name** `Rib-8` with **Final model size** `Original`. In **The Slabs**, select **Slice mode → Radial**, set **Radial axis X** `10 mm`, **Radial axis Y** `0 mm`, **Rib count** `8`, and **Start angle** `0°`. Leave **Exclude ribs** blank. In **Manufacturing**, use 3 mm stock, **Sheet sizing** `Automatic`, and zero kerf and fit tolerance.
+3. Confirm **Interlock with horizontal slices** is checked and **Horizontal slice count** defaults to `1`. With **Preview** on, set **Assembly preview step** to `1` and check for the single horizontal C-1 disc with eight open slots. At step `2`, check that R-1 seats into its slot. At step `0`, verify all eight ribs engage the plate. Set step `6` to see C-1 and the first five ribs, ending with R-5 on the −X ray.
+4. Enable **Assembly → Printable assembly guide**, **Export → Combined DXF with all sheets**, and **PDF sheets**. Enter `rib-8` for **Output file prefix**, then click **Run**. Open `rib-8-all-sheets.dxf`, `rib-8-all-sheets.pdf`, and `rib-8-assembly.html`. Check for nine parts on sheet 001. Allow for rotation on the sheet when measuring. R-1 is 36.377 × 60.000 mm and R-5 is 56.377 × 60.000 mm. C-1 has eight nominally 3 mm slots, and each rib has one. The guide places C-1 first and identifies the slot for each inward approach.
+5. Reopen an untouched `rib-8.sc` and repeat the Radial settings with **Radial axis X** `60 mm`. Turn off **Preview** if it shows the blocking error before Run. Click **Run** and check for the axis error at the top of the panel and no new output.
+6. Open `miss-8.sc`. Repeat the settings from step 2 with **Body name** `Miss-8` and use `miss-8` as the output prefix. Click **Run** with the DXF, PDF and guide enabled. Expect a blocking error naming **R-8 at 315°**. Enter `8` in **Exclude ribs**, then click **Run**. Check for C-1 with seven slots and R-1 through R-7 at their original angles.
+7. In a fresh Rib-8 dialog, set **Slice mode** to **Stacked / Interlocked**, **Slice distribution (A)** `count`, and **Requested slice count (A)** `3`. Leave the second slice direction off. Check three A slices in Preview. Set **Material thickness** to `4 mm` and **Sheet sizing** to `Fixed` at `180 × 160 mm`. Switch to **Radial**, set **Radial axis X** `10 mm`, **Rib count** `6`, and **Start angle** `22.5°`. Switch back to **Stacked / Interlocked** and check that count `3` is retained. Switch to **Radial** again and verify the radial values are retained. Tick **Reset active slice settings**. Check count `8`, start angle `0°`, X `0 mm`, and unchanged material and sheet settings. Switch back to check count `3` again.
+8. Restore the Radial X `10 mm`, count `6`, and start angle `22.5°`. In **Profile management**, choose **Library action → Save profile only**, **Record to manage → preset**, and enter `Phase 15 Radial` in **Save as**. Clear **Preview** and click **Run**. Reopen SlabLabs, select that **Manufacturing → Fabrication preset**, and verify Radial, its saved values, 4 mm stock, and `180 × 160 mm` sheet sizing.
+9. Choose **None** under **Fabrication preset** and clear **Interlock with horizontal slices**. Preview should show loose ribs and the horizontal count should be hidden. Tick **Reset active slice settings** and confirm the control is enabled again with count `1`.
+10. Reopen `rib-8.sc`, apply the settings from step 2, and set **Horizontal slice count** to `3`. At steps `1` through `3`, check for C-1, C-2 and C-3 from bottom to top at Z `−20`, `0` and `20 mm`. At step `4`, check that R-1 seats into all three plates. At step `0`, check for eleven parts. Repeat the exports with prefix `rib-8-three` and compare the eleven closed outlines and the order in the guide. At count `21` with 3 mm stock, Run should report insufficient spacing and withhold the files.
+
+## Physical trial
+
+Use the Rib-8 DXF and guide to dry-fit all nine parts. Support C-1 level and slide each rib straight inward from outside. Record measured stock thickness, fit allowance, any binding, and whether every printed step matches Preview. Record discrepancies before using this as SC-04 evidence.
+
+## Verification record
+
+The first desktop review confirmed the radial geometry and identified the missing assembly mate. The maintainer passed the single-slice desktop retest and confirmed that C-1 appears first and the ribs seat into it. The SC-04 dry fit remains pending.
+
+The rebuilt package passed all 74 Rust tests and ten focused cases on SolidCraft CLI 0.75.0 and 0.77.0. Rib-8 passed all nine insertion steps with C-1 first. C-1 had eight matching slots, and Preview and the printable guide agreed. DXF and PDF contained nine closed outlines with matching bounds to 0.001 mm. Miss-8 blocked fabrication at R-8 and produced eight closed outlines after explicit exclusion, including C-1 with seven slots. Raising Rib-8 by 20 mm moved C-1 to Z 20 mm on both hosts.
+
+With adjustable horizontal count, the rebuilt package passed all 74 Rust tests and 12 focused cases on each host. With count 3, all 24 mating slots passed inward insertion checks, Preview and the guide placed C-1 through C-3 first, and DXF and PDF contained eleven closed outlines. Count 21 blocked fabrication because the plates could not fit at the requested spacing. The maintainer passed the three-slice desktop retest and confirmed that R-1 seats into all three horizontal slices. The physical dry fit remains pending.

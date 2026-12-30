@@ -1,17 +1,15 @@
 # Roadmap
 
-## Available in 0.6.58
+## Available in 0.6.59
 
-The [0.6.58 package](dist/slablabs.zip) puts sizing in Setup and both slice sets and dowels in The Slabs. Advanced starts collapsed. Leave Laser-Cut checked for the available tools. CNC is a placeholder. The dialog offers one combined DXF or a ZIP of separate sheets. Direct per-sheet export remains available to scripts. See [dialog checks](tests/README.md#0658-dialog-checks).
-
-The maintainer reviewed the 0.6.58 layout and passed A and C on 0.6.56. [Test B](tests/follow-assembly-steps.md#desktop-retest) remains open. Build 0.6.57 clarifies where to enter zero and labels fit warnings explicitly.
+The [0.6.59 package](dist/slablabs.zip) adds Radial and Spline under **The Slabs**, plus assembly diagnostics, alternative ordering and numbered joint inspection. The maintainer passed [seam Test B](tests/follow-assembly-steps.md#desktop-retest), verifying the active pair changes with **Preview seam number**. The Radial and Spline physical dry fits remain pending.
 
 ### Export repairs
 
-All 65 Rust tests passed. SolidCraft CLI 0.75.0 passed 90 of 98 cases on 0.6.58. Track these two issues against the original fixtures. Keep invalid cuts blocked until the geometry is verified.
+These repairs cover the angled Cat and concave spline cases found in 0.6.58.
 
-- [ ] **Angled Cat sections** — Trace the A-4.4 and B-4.3 contours from section extraction through sheet assembly. Distinguish missing edges, degenerate loops and unmatched endpoints. Rebuild invalid islands from the source section within existing tolerances. Require closed cuts and the full island inventory in cat-y20, cat-y20-set2 and cat-y20-vector across DXF and PDF.
-- [ ] **Spline conversion** — Inspect the spline data returned by the host. Convert supported sections to bounded-error segments, preserving holes, orientation and units. Verify dimensions, closed paths and sheet inventory on concave-x8, concave-y20, concave-contour-nesting, concave-hollow-y32-z90 and concave-hollow-z90. Retain a clear refusal for unsupported geometry.
+- [x] **Angled Cat sections** — Implemented closed-path recovery and verified all three fixtures on SolidCraft CLI 0.76.0. Both single-set cases exported 25 parts with matching DXF and PDF paths. Set 2 verified 55 editable layout parts including B-4.3. Critical interlock findings withheld files. On CLI 0.75.0 the published package reproduced the A-4.4 failure and the rebuilt package exported all five A-4 islands as closed DXF and PDF paths.
+- [x] **Spline conversion** — The local build flattens supported control splines within 0.005 mm and recovers ambiguous hollow sections from the source shell. All five concave fixtures passed DXF/PDF closure, dimension and inventory checks on CLI 0.76.0. Unsupported geometry still blocks output.
 
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
@@ -87,7 +85,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Add matching steps for interlocked sets and printable assembly guides with sheet locations, slot maps and review warnings.
 - [ ] Validate stacked and interlocked stepping in the desktop dialog against the printed guide.
 - [x] Report stacked parts whose profiles have no material overlap with the preceding generated layer. [Regression case](tests/cat-assembly-warning.json)
-- [ ] Extend the structural diagnostics for stacked pieces and ambiguous assemblies.
+- [x] Extend the structural diagnostics for stacked pieces and ambiguous assemblies. The local Phase 12 package passed host and maintainer desktop checks. [Test record](tests/diagnose-weak-connections.md#verification-record).
 
 #### Phase 6 — Interlocked slices
 
@@ -96,15 +94,16 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Reject slots that sever stock, lack slot walls, or interfere with another joint. Check connectivity and interference in the finished solids.
 - [x] Report interlock issues under **Assembly** when live section checks are available. Measure thin slot walls and webs, highlight affected bodies after Run, and require acceptance before writing sheet files with unresolved errors. Review guides remain available. [Interlock checks](Functionality.md#interlock-checks)
 - [x] Check straight insertion against earlier plates, including angled crossings. [Tight fit](tests/box-insertion-tight.json) · [Oblique fit](tests/box-interlock-oblique.json)
-- [ ] Explore alternative assembly orders when a straight slide is blocked. Recheck each proposed sequence before updating preview or guide steps.
+- [x] Find an alternative assembly order when a straight slide is blocked and replay it before updating both guides. [Host and desktop test record](tests/find-another-assembly-order.md#verification-record).
+- [x] Inspect interlock joints by number and highlight the selected pair. [Desktop checks passed](tests/inspect-a-joint.md#verification-record).
 - [ ] Verify material-dependent ligament strength and physical dry fits including fixture and dowel clearance.
 - [ ] Highlight individual slots and their mating parts in the viewport preview.
 - [x] Verify box and tilted mesh reference designs on the headless host before enabling slot cutting in the plugin.
 
 #### Phase 7 — Other 123D Make construction modes
 
-- [ ] Implement radial slices around an arbitrary vertical axis, with a configurable rib count and validated assembly order.
-- [ ] Implement curved slices along a controllable path or spine; validate section continuity and manufacturable outlines.
+- [ ] Complete the physical dry fit for Radial. The one- and three-slice desktop retests passed. [Test record](tests/make-radial-ribs.md#verification-record).
+- [ ] Complete the physical dry fit for Spline. Desktop verification passed. [Test record](tests/follow-a-curved-spine.md#verification-record).
 - [ ] Implement folded panels with editable seams, fold lines, and joining tabs.
 - [ ] Implement angled 3D slices and validate stock thickness and export geometry.
 - [ ] Keep each mode independently selectable and report unsupported or non-manifold input.
@@ -121,6 +120,12 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Automatic regeneration requires an edit-capable change event, coalescing, recursion protection and safe replacement tests. SolidCraft 0.67.1 accepts read-only listeners. Use manual Run.
 
 ## Completed
+
+**0.6.59**
+
+- Added [Spline](tests/follow-a-curved-spine.md#verification-record) and [Radial](tests/make-radial-ribs.md#verification-record) with slotted supports. Desktop checks passed. Physical dry fits remain pending.
+- Added [numbered joint inspection](tests/inspect-a-joint.md#verification-record), [alternative assembly ordering](tests/find-another-assembly-order.md#verification-record), and [weak-connection and dowel diagnostics](tests/diagnose-weak-connections.md#verification-record).
+- Repaired [angled Cat and spline exports](tests/lay-out-sheets.md#pre-phase-12-export-repair-checks) and limited stock dimension fields to Fixed sizing.
 
 **0.6.55** — Preview fitted pieces in 3D before inserting the assembled parent. Printed Butt alignment arrows match the rotated DXF marks. Fixed-stock guidance recognises when splitting is enabled. [Verification results](tests/split-planning.md).
 
@@ -174,7 +179,7 @@ handling, cancellation checkpoints, a host-call reserve and bounded section repa
 See [tolerance evidence](tests/tolerances.md) for thresholds and pending desktop and
 physical checks.
 
-The packaged ZIP includes changes through 0.6.58. Physical dry fits remain pending.
+Physical joint dry fits remain pending.
 
 - [x] Check straight insertion against earlier plates in guide order, identify suspect steps and obstacles, and withhold sheet exports for unresolved interlocked paths in 0.6.35.
 
@@ -235,7 +240,7 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
 
 3. **Slicing and construction algorithms**
    - **Complete:** Single-direction stacked slices and two-direction interlocked half-lap slices.
-   - **Planned:** Radial slices under The Slabs around an arbitrary vertical axis, curved slices, folded panels, and angled 3D slices.
+   - **Local build:** Radial slices around a vertical axis and Curved slices along an editable spine. Folded panels and angled 3D slices are planned.
 
 4. **Slice manipulation and structural analysis**
    - **Partial:** Numeric Euler controls, count/spacing settings, preview, and omission by 1-based slice number/range are available. A draggable viewport gizmo, reordering, and arbitrary individual slice editing are not.

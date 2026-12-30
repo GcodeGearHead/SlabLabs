@@ -1,0 +1,10 @@
+{
+  "entry":"stack", "design":"arc-5.sc",
+  "params":{"body":"Arc-5","slice_mode":"Curved","curved_count":5,"curved_support_count":3,"material_thickness_mm":2,
+    "create_editable_layout":false,"curved_spine":[{"type":"external_sketch_curve","sketch":4,"id":"spine"}]},
+  "expect":{"reply":{"result":{
+    "part_labels":["S-1","S-2","S-3","S-4","S-5","C-1","C-2","C-3"],
+    "assembly_steps":["C-1","C-2","C-3","S-1","S-2","S-3","S-4","S-5"],
+    "insertion":{"clear":true,"steps":8},"files":[]
+  }}}
+}

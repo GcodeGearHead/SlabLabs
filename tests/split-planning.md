@@ -4,7 +4,7 @@
 
 ## Desktop results
 
-The 0.6.55 follow-up found a blank Butt guide, unclear seam selection and a missing fit warning. On 0.6.56 the maintainer passed A and C. Repeat B with the clarified [0.6.57 desktop checks](follow-assembly-steps.md#desktop-retest). Earlier passes below apply to their original cases.
+The 0.6.55 follow-up found a blank Butt guide, unclear seam selection and a missing fit warning. On 0.6.56 the maintainer passed A and C. The maintainer passed the [seam-selection retest](follow-assembly-steps.md#desktop-retest) on the rebuilt local 0.6.58 package. Earlier passes below apply to their original cases.
 
 The maintainer passed Test A on 0.6.54, checking joint selection and the numbered pair. Tests B and C passed on 0.6.55 after the fixes to printed arrows and 3D assembly steps. The earlier 19.9 mm stock test also confirmed that jobs needing an eleventh piece are rejected.
 

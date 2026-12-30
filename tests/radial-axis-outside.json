@@ -1,0 +1,6 @@
+{
+  "entry": "stack",
+  "design": "rib-8.sc",
+  "params": {"body":"Rib-8","slice_mode":"Radial","radial_axis_x_mm":60,"create_editable_layout":false},
+  "expect": {"error":"invalid_input","message":"Move the vertical axis inside the source body"}
+}

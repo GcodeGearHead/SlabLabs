@@ -62,39 +62,51 @@ struct Island {
     targets: Vec<String>,
 }
 
+fn projected_island(
+    island: &SliceIsland,
+    family: Family,
+    line: [f64; 3],
+    across: [f64; 3],
+    chord: Option<f64>,
+) -> Result<Island, PluginError> {
+    let coordinates =
+        [line, across].map(|axis| [dot(axis, family.axes.0), dot(axis, family.axes.1)]);
+    let project = |p: [f64; 2]| coordinates.map(|v| p[0] * v[0] + p[1] * v[1]);
+    let edges = boundary_segments_with_chord(&island.profile.entities, chord)?;
+    let edges = if chord.is_some() {
+        radial::closed_edges(
+            &sheet_export::cut_rings(edges)
+                .map_err(|why| invalid("section", format!("Invalid mating profile: {why}")))?,
+        )
+    } else {
+        edges
+    };
+    let edges = edges
+        .into_iter()
+        .map(|edge| BoundarySegment {
+            a: project(edge.a),
+            b: project(edge.b),
+        })
+        .collect();
+    Ok(Island {
+        edges,
+        targets: island.names.clone(),
+    })
+}
+
 fn profiles(
     slices: &[SliceBody],
     family: Family,
     line: [f64; 3],
     across: [f64; 3],
 ) -> Result<Vec<Vec<Island>>, PluginError> {
-    let line = [dot(line, family.axes.0), dot(line, family.axes.1)];
-    let across = [dot(across, family.axes.0), dot(across, family.axes.1)];
-    let project = |p: [f64; 2]| {
-        [
-            p[0] * line[0] + p[1] * line[1],
-            p[0] * across[0] + p[1] * across[1],
-        ]
-    };
     slices
         .iter()
         .map(|slice| {
             slice
                 .islands
                 .iter()
-                .map(|island| {
-                    let edges = boundary_segments(&island.profile.entities)?
-                        .into_iter()
-                        .map(|edge| BoundarySegment {
-                            a: project(edge.a),
-                            b: project(edge.b),
-                        })
-                        .collect();
-                    Ok(Island {
-                        edges,
-                        targets: island.names.clone(),
-                    })
-                })
+                .map(|island| projected_island(island, family, line, across, None))
                 .collect()
         })
         .collect()
@@ -532,6 +544,7 @@ pub(super) struct Report {
     pub connections: Vec<assembly::Connection>,
     pub joints: usize,
     pub joint_ids: Vec<String>,
+    pub inspection_joints: Vec<Value>,
     pub unjoined: Vec<(String, Vec<String>)>,
     pub disconnected: Vec<(String, String)>,
     pub weak_parts: Vec<Value>,
@@ -598,14 +611,10 @@ impl Report {
         }
         let mut widths = std::collections::BTreeMap::<_, Vec<_>>::new();
         for web in &self.weak_parts {
-            let width = web["width_mm"].as_f64().unwrap_or(0.0);
-            let minimum = web["minimum_mm"].as_f64().unwrap_or(0.0);
-            let reason = web["reason"].as_str().unwrap_or("thin web");
-            let part = web["part"].as_str().unwrap_or("unknown part");
             widths
-                .entry(format!("{reason}, {width:.2} mm (target {minimum:.2} mm)"))
+                .entry(weak_wall_detail(web))
                 .or_default()
-                .push(part);
+                .push(web["part"].as_str().unwrap_or("unknown part"));
         }
         let mut shown = 0;
         for (detail, parts) in widths.iter().take(3) {
@@ -627,15 +636,40 @@ impl Report {
         if self.has_errors() {
             lines.push("Adjust spacing or direction. Run verifies the solids and preserves the model for review.".into());
         } else {
+            if !self.weak_parts.is_empty() {
+                lines.push(
+                    "Increase the material beside the slot or change the slice spacing.".into(),
+                );
+            }
             lines.push("Run checks for split stock and solid interference.".into());
         }
-        let mut hint = lines.join(" ");
+        let mut hint = format!("Estimate: {}", lines.join(" "));
         if hint.len() > 1024 {
-            hint.truncate(1000);
+            let end = hint.floor_char_boundary(1000);
+            hint.truncate(end);
             hint.push_str(" See Messages after Run.");
         }
         hint
     }
+}
+
+pub(super) fn weak_wall_detail(web: &Value) -> String {
+    let joints = web["joint_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let reason = web["reason"].as_str().unwrap_or("thin web");
+    let width = web["width_mm"].as_f64().unwrap_or(0.0);
+    let minimum = web["minimum_mm"].as_f64().unwrap_or(0.0);
+    let location = if reason == "thin slot wall" {
+        "slot root at"
+    } else {
+        "at"
+    };
+    format!("{reason}, {location} {joints}, {width:.3} mm (minimum {minimum:.3} mm)")
 }
 
 pub(super) fn dialog_checks(
@@ -643,7 +677,7 @@ pub(super) fn dialog_checks(
     body: &Value,
     [min, max]: [[f64; 3]; 2],
     thickness: f64,
-) -> Option<String> {
+) -> Option<(String, Vec<Value>)> {
     let directions = [
         slice_direction(params).ok()?,
         slice_direction_2(params).ok()?,
@@ -660,13 +694,14 @@ pub(super) fn dialog_checks(
     let fit = number(params, "fit_tolerance_mm", 0.0).ok()?;
     let geometry = match JointGeometry::new(families[0], families[1], thickness, kerf, fit) {
         Ok(Some(geometry)) => geometry,
-        Ok(None) => return Some("Error: parallel slice directions make no interlocking slots. Change Slice Direction 2.".into()),
-        Err(_) => return Some("Error: the angle-adjusted slot width, fit tolerance and kerf leave no usable slot.".into()),
+        Ok(None) => return Some(("Error: parallel slice directions make no interlocking slots. Change Slice Direction 2.".into(), Vec::new())),
+        Err(_) => return Some(("Error: the angle-adjusted slot width, fit tolerance and kerf leave no usable slot.".into(), Vec::new())),
     };
     if params["hollow_model"].as_bool().unwrap_or(false) {
-        return Some(
+        return Some((
             "Run checks joints on the hollowed shape and keeps the model for review.".into(),
-        );
+            Vec::new(),
+        ));
     }
     let pos = |set, mode, spacing, count| {
         slice_positions(
@@ -698,7 +733,10 @@ pub(super) fn dialog_checks(
     // Field hooks have a much smaller fuel limit than a preview or Run.
     let [a, b] = [0, 1].map(|set| offsets[set].len() - omitted[set].len());
     if a == 0 || b == 0 {
-        return Some("Error: retain at least one slice in each set.".into());
+        return Some((
+            "Error: retain at least one slice in each set.".into(),
+            Vec::new(),
+        ));
     }
     if a * b > 180 {
         return None;
@@ -716,7 +754,7 @@ pub(super) fn dialog_checks(
     });
     let [a, b] = [a?, b?];
     if a.is_empty() || b.is_empty() {
-        return Some("Error: both sets need a usable section.".into());
+        return Some(("Error: both sets need a usable section.".into(), Vec::new()));
     }
     let sets = [a.as_slice(), b.as_slice()];
     // A single section can split into many islands. Reserve dialog fuel for the profile selectors.
@@ -729,6 +767,10 @@ pub(super) fn dialog_checks(
         profiles(sets[1], families[1], geometry.line, geometry.across[1]).ok()?,
     ];
     let (slots, mut report, joints) = plan_slots(sets, &profiles, families, &geometry, false);
+    let ids: Vec<_> = joints
+        .iter()
+        .map(|&(slices, pair, _)| joint_parts(sets, slices, pair).join("/"))
+        .collect();
     let planned_pairs = joints
         .iter()
         .flat_map(|(slices, pair, _)| {
@@ -739,12 +781,24 @@ pub(super) fn dialog_checks(
         })
         .collect();
     report.joints = joints.len();
-    let webs = weak_webs(&slots, &profiles, thickness);
-    summarize_parts(sets, &planned_pairs, webs, &mut report);
-    Some(report.dialog_hint())
+    let minimum = material_wall_minimum(params, thickness).ok()?;
+    let webs = weak_webs(&slots, &profiles, minimum);
+    summarize_parts(sets, &planned_pairs, webs, &ids, &mut report);
+    let planned = joints
+        .iter()
+        .map(|&(slices, pair, _)| {
+            let mut row = crossing_issue(sets, &profiles, slices, pair, "");
+            row["status"] = json!("estimated");
+            row
+        })
+        .collect();
+    Some((
+        report.dialog_hint(),
+        inspection_rows(planned, &report.rejected, fit),
+    ))
 }
 
-fn dialog_mesh(params: &Value, body: &Value, count: usize) -> Option<MeshGeometry> {
+pub(super) fn dialog_mesh(params: &Value, body: &Value, count: usize) -> Option<MeshGeometry> {
     let source = body["name"].as_str()?;
     let raw = commands::run(
         "model.mesh",
@@ -825,7 +879,7 @@ pub(super) fn stack_hint(
     }
     if !unsupported.is_empty() {
         notes.push(format!(
-            "Possible unsupported islands: {}",
+            "{} may lack material overlap with the preceding retained layer. Change spacing or support these islands during assembly",
             unsupported.join(", ")
         ))
     }
@@ -835,7 +889,7 @@ pub(super) fn stack_hint(
     Some(format!("Estimate: {}.", notes.join(". ")))
 }
 
-fn mesh_check_slice(
+pub(super) fn mesh_check_slice(
     mesh: &MeshGeometry,
     family: Family,
     set: char,
@@ -937,11 +991,372 @@ fn mesh_check_slice(
     Some(slice)
 }
 
+fn cut_slot_rectangle(
+    name: &str,
+    family: Family,
+    origin: [f64; 3],
+    thickness: f64,
+    targets: &[String],
+    points: [[f64; 2]; 4],
+    sketches: &mut Vec<String>,
+    features: &mut Vec<String>,
+) -> Result<Value, PluginError> {
+    let sketch = format!("{name} Profile");
+    run_json(
+        "sketch.create",
+        json!({"plane":{"origin":origin,"x_dir":family.axes.0,
+        "y_dir":family.axes.1},"name":sketch}),
+    )?;
+    let cut = (|| {
+        run_json(
+            "sketch.line",
+            json!({"points":points,"closed":true,"infer":false}),
+        )?;
+        run_json(
+            "solid.extrude",
+            json!({"sketch":sketch,"profiles":"all","distance":thickness + 2.0,
+            "direction":"symmetric","operation":"cut","targets":targets,"name":name}),
+        )
+    })()
+    .inspect_err(|_| cancel_sketch())?;
+    sketches.push(sketch);
+    features.push(name.to_owned());
+    Ok(cut)
+}
+
+pub(super) enum PerpendicularPlates<'a> {
+    Radial(&'a radial::Config),
+    Spline(&'a [curved::Station], Family),
+}
+
+pub(super) fn cut_perpendicular_slots(
+    ribs: &mut [SliceBody],
+    horizontal: &mut [SliceBody],
+    mode: PerpendicularPlates<'_>,
+    thickness: f64,
+    kerf: f64,
+    fit: f64,
+    wall_minimum: f64,
+    sketches: &mut Vec<String>,
+    features: &mut Vec<String>,
+) -> Result<Vec<assembly::Connection>, PluginError> {
+    let width = thickness + fit;
+    if width - kerf <= EPSILON {
+        return Err(invalid(
+            "fit_tolerance_mm",
+            "Center-slice slot width plus fit allowance minus kerf must be positive.",
+        ));
+    }
+    let (label_prefix, name_prefix, field, support_frame) = match &mode {
+        PerpendicularPlates::Radial(_) => ('R', "Radial", "radial_center_support", radial::CENTER),
+        PerpendicularPlates::Spline(_, frame) => ('S', "Spline", "curved_support", *frame),
+    };
+    let mut plans = Vec::new();
+    let mut support_slots = vec![Vec::new(); horizontal.len()];
+    for rib in ribs.iter() {
+        checkpoint(false)?;
+        let id = format!("{label_prefix}-{}", rib.slice_number);
+        let [island] = rib.islands.as_slice() else {
+            return Err(invalid(
+                field,
+                format!("{id} needs one connected slice for a single inward approach."),
+            ));
+        };
+        let (frame, line, minimum_root) = match &mode {
+            PerpendicularPlates::Radial(config) => {
+                let frame = config.family(rib.slice_number);
+                (
+                    frame,
+                    frame.axes.0,
+                    Some(dot(config.axis, frame.axes.0) + config.sector_clearance(width)),
+                )
+            }
+            PerpendicularPlates::Spline(stations, _) => {
+                let station = stations[rib.slice_number - 1];
+                (
+                    station.family,
+                    station.support_approach.unwrap().map(|x| -x),
+                    None,
+                )
+            }
+        };
+        let tangent = cross(support_frame.normal, line);
+        let geometry = JointGeometry {
+            line,
+            across: [support_frame.normal, tangent],
+            width,
+            fit_deficit: 0.,
+        };
+        let cross_offset = dot(frame.normal, tangent) * rib.plane_offset_mm;
+        let projected_rib =
+            projected_island(island, frame, line, geometry.across[0], Some(LINEAR_MM))?;
+        let mut pairs = Vec::new();
+        for (i, plate) in horizontal.iter().enumerate() {
+            let support = projected_island(
+                &plate.islands[0],
+                support_frame,
+                line,
+                tangent,
+                Some(LINEAR_MM),
+            )?;
+            let joint = format!("{id} / C-{}", plate.slice_number);
+            let pair = plan_perpendicular_pair(
+                &joint,
+                field,
+                [frame, support_frame],
+                &geometry,
+                [&projected_rib, &support],
+                [plate.plane_offset_mm, cross_offset],
+                minimum_root,
+                thickness,
+                wall_minimum,
+            )?;
+            if matches!(mode, PerpendicularPlates::Spline(_, _)) {
+                if support_slots[i]
+                    .iter()
+                    .any(|other| slots_overlap(other, &pair[1].points, wall_minimum))
+                {
+                    return Err(invalid(
+                        field,
+                        format!(
+                            "{joint}: support slots overlap or leave too little stock. Use fewer slices or thinner stock."
+                        ),
+                    ));
+                }
+                support_slots[i].push(pair[1].points);
+            }
+            pairs.push(pair);
+        }
+        let rib_slots = pairs.iter().map(|pair| &pair[0]).collect::<Vec<_>>();
+        if !stock_stays_connected(&projected_rib, &rib_slots) {
+            return Err(invalid(
+                field,
+                format!("{id} would split after cutting all support slots."),
+            ));
+        }
+        plans.push((frame, line, pairs));
+    }
+
+    let mut connections = Vec::new();
+    for (rib, (frame, line, pairs)) in ribs.iter_mut().zip(plans) {
+        let label = format!("{label_prefix}-{}", rib.slice_number);
+        let origin = frame.normal.map(|x| x * rib.plane_offset_mm);
+        let body = rib.body_names[0].clone();
+        for (plate, [rib_cut, plate_cut]) in horizontal.iter_mut().zip(pairs) {
+            let plate_id = format!("C-{}", plate.slice_number);
+            let joint = format!("{label} / {plate_id}");
+            let name = regeneration::label(format!("{name_prefix} slot {joint}"));
+            let outcome = cut_slot_rectangle(
+                &name,
+                frame,
+                origin,
+                thickness,
+                &rib.body_names,
+                rib_cut.points,
+                sketches,
+                features,
+            )?;
+            check_perpendicular_cut(&outcome, &body, &joint, field)?;
+            let plate_name =
+                regeneration::label(format!("{name_prefix} slot {plate_id} / {label}"));
+            let plate_origin = support_frame.normal.map(|x| x * plate.plane_offset_mm);
+            let outcome = cut_slot_rectangle(
+                &plate_name,
+                support_frame,
+                plate_origin,
+                thickness,
+                &plate.body_names,
+                plate_cut.points,
+                sketches,
+                features,
+            )?;
+            check_perpendicular_cut(&outcome, &plate.body_names[0], &joint, field)?;
+            let root =
+                |points: [[f64; 2]; 4]| std::array::from_fn(|i| (points[1][i] + points[2][i]) / 2.);
+            connections.push((
+                body.clone(),
+                plate.body_names[0].clone(),
+                line.map(|x| -x),
+                [root(rib_cut.points), root(plate_cut.points)],
+            ));
+        }
+        capture_cut_profiles(rib, frame, origin, label_prefix)?;
+        if rib.islands.len() != 1 {
+            return Err(invalid(
+                field,
+                format!("{label} lost its connected cut profile."),
+            ));
+        }
+    }
+    for plate in horizontal.iter_mut() {
+        let origin = support_frame.normal.map(|x| x * plate.plane_offset_mm);
+        capture_cut_profiles(plate, support_frame, origin, 'C')?;
+        if plate.islands.len() != 1 {
+            return Err(invalid(
+                field,
+                format!("C-{} lost its connected cut profile.", plate.slice_number),
+            ));
+        }
+    }
+    Ok(connections)
+}
+
+fn slots_overlap(a: &[[f64; 2]; 4], b: &[[f64; 2]; 4], margin: f64) -> bool {
+    [a, b]
+        .into_iter()
+        .flat_map(|r| [[r[1], r[0]], [r[2], r[1]]])
+        .all(|[p, q]| {
+            let dx = p[0] - q[0];
+            let dy = p[1] - q[1];
+            let length = dx.hypot(dy);
+            let bounds = |r: &[[f64; 2]; 4]| {
+                r.iter()
+                    .map(|v| (v[0] * dx + v[1] * dy) / length)
+                    .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| {
+                        [lo.min(x), hi.max(x)]
+                    })
+            };
+            let [a, b] = [bounds(a), bounds(b)];
+            a[1].min(b[1]) - a[0].max(b[0]) + margin > LINEAR_MM
+        })
+}
+
+fn plan_perpendicular_pair(
+    id: &str,
+    field: &str,
+    families: [Family; 2],
+    geometry: &JointGeometry,
+    projected: [&Island; 2],
+    centers: [f64; 2],
+    minimum_root: Option<f64>,
+    thickness: f64,
+    wall_minimum: f64,
+) -> Result<[Slot; 2], PluginError> {
+    let invalid_joint = |reason| invalid(field, format!("{id}: {reason}"));
+    let line = geometry.line;
+    let [rib_profile, plate_profile] = projected;
+    let runs = shared_runs(
+        [
+            std::slice::from_ref(rib_profile),
+            std::slice::from_ref(plate_profile),
+        ],
+        centers,
+    );
+    let [run] = runs.as_slice() else {
+        return Err(invalid(
+            field,
+            format!(
+                "{id}: expected one mating span, found {}. Adjust the slice placement or support count.",
+                runs.len()
+            ),
+        ));
+    };
+    let [lo, hi] = run.limits;
+    let mid = lo + (hi - lo) / 2.;
+    if hi - mid < wall_minimum.max(LINEAR_MM) || minimum_root.is_some_and(|minimum| mid < minimum) {
+        return Err(invalid_joint(
+            "insufficient stock between slot roots. Reduce rib count or stock thickness.",
+        ));
+    }
+    let mut cuts = [
+        slot(
+            rib_profile,
+            families[0],
+            geometry,
+            0,
+            centers[0],
+            mid,
+            true,
+            [mid, hi],
+            0,
+            0,
+        ),
+        slot(
+            plate_profile,
+            families[1],
+            geometry,
+            1,
+            centers[1],
+            mid,
+            false,
+            [lo, mid],
+            0,
+            0,
+        ),
+    ];
+    if !has_slot_walls(rib_profile, &cuts[0], mid) || !has_slot_walls(plate_profile, &cuts[1], mid)
+    {
+        return Err(invalid_joint(
+            "a mating slot would break or miss the surrounding stock.",
+        ));
+    }
+    if wall_minimum > 0. {
+        for (projected, cut) in projected.iter().zip(&mut cuts) {
+            let [lo, hi] = cut.cut[1];
+            cut.cut[1] = [lo - wall_minimum, hi + wall_minimum];
+            let has_walls = has_slot_walls(projected, cut, mid);
+            cut.cut[1] = [lo, hi];
+            if !has_walls {
+                return Err(invalid_joint("slot walls are below the material minimum."));
+            }
+        }
+    }
+    // Extend beyond the entire outline so a rounded or tessellated lip cannot close the slot mouth.
+    for (set, family) in families.into_iter().enumerate() {
+        let edge = |p: &BoundarySegment| [p.a[0], p.b[0]];
+        let end = if set == 0 {
+            projected[set]
+                .edges
+                .iter()
+                .flat_map(edge)
+                .fold(lo, f64::min)
+                - thickness
+        } else {
+            projected[set]
+                .edges
+                .iter()
+                .flat_map(edge)
+                .fold(hi, f64::max)
+                + thickness
+        };
+        for corner in [0, 3] {
+            let p = cuts[set].points[corner];
+            let axes = [family.axes.0, family.axes.1].map(|axis| dot(axis, line));
+            let advance = end - (p[0] * axes[0] + p[1] * axes[1]);
+            cuts[set].points[corner] = std::array::from_fn(|i| p[i] + axes[i] * advance);
+        }
+        cuts[set].cut[0] = [end.min(mid), end.max(mid)];
+    }
+    Ok(cuts)
+}
+
+fn check_perpendicular_cut(
+    result: &Value,
+    body: &str,
+    id: &str,
+    field: &str,
+) -> Result<(), PluginError> {
+    if ["created_bodies", "removed_bodies"]
+        .into_iter()
+        .any(|key| result[key].as_array().is_some_and(|v| !v.is_empty()))
+        || !result["changed_bodies"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == body))
+    {
+        return Err(invalid(
+            field,
+            format!("{id} could not retain one connected slotted body."),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn cut_slots(
     mut sets: [&mut [SliceBody]; 2],
     families: [Family; 2],
     geometry: &JointGeometry,
     thickness: f64,
+    wall_minimum: f64,
     capture_layout: bool,
     sketches: &mut Vec<String>,
     features: &mut Vec<String>,
@@ -968,7 +1383,7 @@ pub(super) fn cut_slots(
         .iter()
         .map(|&(slices, pair, _)| joint_parts([sets[0], sets[1]], slices, pair).join("/"))
         .collect();
-    let mut measured_webs = weak_webs(&slots, &profiles, thickness);
+    let mut measured_webs = weak_webs(&slots, &profiles, wall_minimum);
 
     let mut directions = vec![[0.0; 3]; joints.len()];
     let mut roots = vec![[[0.0; 2]; 2]; joints.len()];
@@ -1001,22 +1416,16 @@ pub(super) fn cut_slots(
                     slice.slice_number,
                     index + 1
                 ));
-                let profile = format!("{name} Profile");
-                run_json(
-                    "sketch.create",
-                    json!({"plane":{"origin":origin,"x_dir":family.axes.0,"y_dir":family.axes.1},"name":profile}),
+                let cut = cut_slot_rectangle(
+                    &name,
+                    family,
+                    origin,
+                    thickness,
+                    &slot.targets,
+                    slot.points,
+                    sketches,
+                    features,
                 )?;
-                let cut = run_json(
-                    "sketch.line",
-                    json!({"points":slot.points,"closed":true,"infer":false}),
-                )
-                .and_then(|_| run_json(
-                    "solid.extrude",
-                    json!({"sketch":profile,"profiles":"all","distance":thickness + 2.0,"direction":"symmetric","operation":"cut","targets":slot.targets,"name":name}),
-                ));
-                let cut = cut.inspect_err(|_| {
-                    cancel_sketch();
-                })?;
                 let names = |field| {
                     cut.get(field)
                         .and_then(Value::as_array)
@@ -1035,8 +1444,6 @@ pub(super) fn cut_slots(
                     )));
                 }
                 joints[slot.joint].2[set] = slot.targets.iter().all(|body| changed.contains(body));
-                sketches.push(profile);
-                features.push(name);
             }
             if touched && capture_layout {
                 capture_cut_profiles(slice, family, origin, label)?;
@@ -1044,12 +1451,41 @@ pub(super) fn cut_slots(
         }
     }
 
+    let mut final_targets = std::collections::BTreeMap::new();
+    for (set, slices) in ['A', 'B'].into_iter().zip(sets.iter()) {
+        for slice in slices.iter() {
+            for (index, island) in slice.islands.iter().enumerate() {
+                for name in &island.names {
+                    final_targets
+                        .entry(name.as_str())
+                        .and_modify(|label| *label = None)
+                        .or_insert_with(|| Some(slice_part_label(set, slice, index)));
+                }
+            }
+        }
+    }
     let mut confirmed_pairs = std::collections::HashSet::new();
     for (number, (slices, islands, cut)) in joints.into_iter().enumerate() {
         let [a, b] = [0, 1].map(|set| &profiles[set][slices[set]][islands[set]].targets);
         if cut == [true, true] {
             report.joints += 1;
             report.joint_ids.push(ids[number].clone());
+            let mut row = crossing_issue([sets[0], sets[1]], &profiles, slices, islands, "");
+            let [part_a, part_b] = joint_parts([sets[0], sets[1]], slices, islands);
+            let exact = [(a, &part_a), (b, &part_b)].into_iter().all(|(targets, part)| {
+                matches!(targets.as_slice(), [name] if final_targets.get(name.as_str()).and_then(Option::as_ref) == Some(part))
+            });
+            if exact {
+                row["status"] = json!("verified");
+                row["slots"] = json!([
+                    {"part":part_a, "mate":part_b, "reference":ids[number], "root_mm":roots[number][0]},
+                    {"part":part_b, "mate":part_a, "reference":format!("{part_b}/{part_a}"), "root_mm":roots[number][1]}
+                ]);
+            } else {
+                row["status"] = json!("missing_mate");
+                row["reason"] = json!("A slot does not identify a unique surviving part.");
+            }
+            report.inspection_joints.push(row);
             for a in a {
                 for b in b {
                     confirmed_pairs.insert((a.as_str(), b.as_str()));
@@ -1076,6 +1512,7 @@ pub(super) fn cut_slots(
         [sets[0], sets[1]],
         &confirmed_pairs,
         measured_webs,
+        &ids,
         &mut report,
     );
     verify_crossings(&sets, geometry, thickness, &confirmed_pairs, &mut report)?;
@@ -1102,6 +1539,32 @@ fn crossing_issue(
     })
 }
 
+pub(super) fn inspection_rows(mut rows: Vec<Value>, rejected: &[Value], fit: f64) -> Vec<Value> {
+    rows.extend(rejected.iter().cloned().map(|mut row| {
+        row["status"] = json!("rejected");
+        row
+    }));
+    let label_order = |label: &Value| {
+        let digits = label
+            .as_str()
+            .unwrap_or_default()
+            .get(2..)
+            .unwrap_or_default();
+        let (slice, island) = digits.split_once('.').unwrap_or((digits, "0"));
+        (
+            slice.parse::<usize>().unwrap_or(0),
+            island.parse::<usize>().unwrap_or(0),
+        )
+    };
+    rows.sort_by_key(|row| [label_order(&row["parts"][0]), label_order(&row["parts"][1])]);
+    for (i, row) in rows.iter_mut().enumerate() {
+        row["number"] = json!(i + 1);
+        row["type"] = json!("Half-lap");
+        row["fit_allowance_mm"] = json!(fit);
+    }
+    rows
+}
+
 struct WeakWeb {
     body: String,
     joints: [usize; 2],
@@ -1120,7 +1583,7 @@ fn weak_webs(
         for (slots, islands) in slots.iter().zip(profiles) {
             for (index, slot) in slots.iter().enumerate() {
                 let island = &islands[slot.island];
-                let end = if slot.cut[0][1] == slot.retained[0] {
+                let end = if slot.cut_from_low {
                     slot.cut[0][1]
                 } else {
                     slot.cut[0][0]
@@ -1198,6 +1661,7 @@ fn summarize_parts(
     sets: [&[SliceBody]; 2],
     pairs: &std::collections::HashSet<(&str, &str)>,
     webs: Vec<WeakWeb>,
+    joint_ids: &[String],
     report: &mut Report,
 ) {
     use std::collections::{BTreeMap, BTreeSet};
@@ -1258,17 +1722,34 @@ fn summarize_parts(
         .collect();
     report.disconnected.sort();
 
-    let mut weak_parts = BTreeMap::<_, WeakWeb>::new();
+    let mut weak_parts = BTreeMap::<_, Vec<WeakWeb>>::new();
     for web in webs {
-        let key = (web.body.clone(), web.reason);
-        if weak_parts.get(&key).is_none_or(|old| web.width < old.width) {
-            weak_parts.insert(key, web);
-        }
+        weak_parts
+            .entry((web.body.clone(), web.reason))
+            .or_default()
+            .push(web);
     }
-    report.weak_parts = weak_parts.into_values().filter_map(|web| {
-        let label = labels.get(web.body.as_str())?;
-        Some(json!({"part":label,"body":web.body,"reason":web.reason,"width_mm":web.width,"minimum_mm":web.minimum}))
-    }).collect();
+    report.weak_parts = weak_parts
+        .into_values()
+        .filter_map(|mut webs| {
+            webs.sort_by(|a, b| a.width.total_cmp(&b.width).then(a.joints.cmp(&b.joints)));
+            let web = &webs[0];
+            let label = labels.get(web.body.as_str())?;
+            let locations = webs
+                .iter()
+                .map(|web| {
+                    let mut ids = web.joints.map(|id| &joint_ids[id]).to_vec();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    json!({"joint_ids":ids,"width_mm":web.width})
+                })
+                .collect::<Vec<_>>();
+            Some(
+                json!({"part":label,"body":web.body,"reason":web.reason,"width_mm":web.width,
+            "minimum_mm":web.minimum,"joint_ids":locations[0]["joint_ids"],"locations":locations}),
+            )
+        })
+        .collect();
 }
 
 fn verify_crossings(
@@ -1367,7 +1848,11 @@ pub(super) fn capture_cut_profiles(
         let parts = match fitted {
             Ok(parts) if !parts.is_empty() => parts,
             Err(error) if !is_invalid_section_error(&error) => return Err(error),
-            _ => {
+            fitted => {
+                let fit_issue = fitted
+                    .err()
+                    .map(|error| plugin_error_message(&error))
+                    .unwrap_or_else(|| "no fitted material profiles".into());
                 let design = run_json(
                     "document.inspect",
                     json!({"bodies":true,"measure":true,"timeline":false}),
@@ -1391,8 +1876,8 @@ pub(super) fn capture_cut_profiles(
                         invalid(
                             "section",
                             format!(
-                                "could not recover the cut profile for {label}-{}",
-                                slice.slice_number
+                                "could not recover the cut profile for {label}-{} ({fit_issue})",
+                                slice.slice_number,
                             ),
                         )
                     })?;
@@ -1437,7 +1922,7 @@ fn read_cut_section(
         draw(sketch)?;
         let detail = run_json("sketch.inspect", json!({"sketch":sketch}))?;
         let indices = material_profile_indices(&detail)?;
-        let (_, parts) = sketch_profile_parts(&detail, slice_number, Some(&indices))?;
+        let (_, parts) = sketch_profile_parts(&detail, slice_number, Some(&indices), true)?;
         Ok(parts)
     })();
     cancel_sketch();
@@ -1758,6 +2243,15 @@ mod tests {
         assert_eq!(a.cut[0][1], b.cut[0][0]);
         assert_eq!(a.cut[1], [-1.75, 1.75]);
         assert_eq!(a.cut[1], b.cut[1]);
+        for minimum in [1.249, 1.250, 1.250 + EPSILON / 2.0] {
+            assert!(weak_webs(&slots, &profiles, minimum).is_empty());
+        }
+        let webs = weak_webs(&slots, &profiles, 1.251);
+        assert_eq!(webs.len(), 2);
+        assert!(
+            webs.iter()
+                .all(|web| web.width == 1.25 && web.joints == [0, 0])
+        );
 
         let (slots, report, joints) = plan(3.25);
         assert!(joints.is_empty() && slots.iter().flatten().all(Vec::is_empty));

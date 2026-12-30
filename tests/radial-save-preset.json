@@ -1,0 +1,16 @@
+{
+  "entry": "stack",
+  "design": "rib-8.sc",
+  "params": {
+    "slice_mode":"Radial", "radial_axis_x_mm":10, "radial_count":6,
+    "radial_start_deg":22.5,"radial_exclusions":"6","radial_horizontal_count":3, "material_thickness_mm":4,
+    "sheet_sizing":"Fixed", "sheet_width_mm":180, "sheet_height_mm":160,
+    "profile_action":"Save", "profile_kind":"preset", "profile_name":"Phase 15 Radial"
+  },
+  "expect": {"reply":{"result":{
+    "name":"Phase 15 Radial", "kind":"preset", "version":4,
+    "payload":{"mode":"radial", "radial":{"radial_axis_x_mm":10,"radial_axis_y_mm":0,
+      "radial_count":6,"radial_start_deg":22.5,"radial_exclusions":"6","radial_center_support":true,"radial_horizontal_count":3},
+      "materialSnapshot":{"thicknessMm":4},"stockSnapshot":{"sizing":"Fixed","widthMm":180,"heightMm":160}}
+  }}}
+}

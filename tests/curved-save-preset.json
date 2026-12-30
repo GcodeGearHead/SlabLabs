@@ -1,0 +1,7 @@
+{
+  "entry":"stack", "design":"arc-5.sc",
+  "params":{"slice_mode":"Curved","curved_count":3,"curved_reference":"World Z","curved_roll_deg":12,
+    "profile_action":"Save","profile_kind":"preset","profile_name":"Phase 16 Curved"},
+  "expect":{"reply":{"result":{"name":"Phase 16 Curved","kind":"preset","version":4,
+    "payload":{"mode":"curved","curved":{"curved_count":3,"curved_reference":"World Z","curved_roll_deg":12}}}}}
+}
