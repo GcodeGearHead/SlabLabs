@@ -1,0 +1,30 @@
+{
+  "entry": "stack",
+  "design": "cat_model.sc",
+  "params": {
+    "size_mode": "Original",
+    "distribution": "count",
+    "slice_count": 3,
+    "rotation_x_deg": 0,
+    "rotation_y_deg": 0,
+    "rotation_z_deg": 90,
+    "set2_enabled": false,
+    "connect_slices": false,
+    "create_editable_layout": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "unsupported_assembly_islands": ["A-3.1", "A-3.2"],
+        "structural_diagnostics": [{
+          "code": "unsupported_assembly_islands",
+          "affected": ["A-3.1", "A-3.2"],
+          "measurement": {"detail": "No material overlap with the preceding retained layer."},
+          "remedy": "Change spacing or support these islands during assembly."
+        }],
+        "export_review": {"status": "review"},
+        "files": []
+      }
+    }
+  }
+}

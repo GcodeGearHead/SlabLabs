@@ -69,7 +69,7 @@ Do not skip a prerequisite just to reach a later feature. If an item depends on 
    ```
 
    On other platforms, use `scripts/build.sh`. The build requires the Rust `wasm32-unknown-unknown` target and `wasm-tools`.
-6. When supported by the target CLI, run `solidcraft-cli plugin test dist\slablabs --json --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"` and review each result. For geometry or preview changes, also verify the result in SolidCraft using a suitable reference design when the app is available and the owner has authorized running it.
+6. Validate on the latest SolidCraft release. Select Rust tests and plugin fixtures that cover the changed behavior and its regressions. Retire a test only when its behavior was removed or another test covers the same regression. Reserve full suites for broad changes or release validation. For geometry or preview changes, also verify the result in SolidCraft using a suitable reference design when the app is available and the owner has authorized running it. Use temporary storage for verification output and clean it up after recording the result. Keep reusable fixtures in `tests/`.
 7. Report exactly what was built and checked, including any unavailable CLI command or unverified SolidCraft preview. Do not claim validation that did not happen.
 
 The build script creates the installable `dist/slablabs.zip` and updates the **Available in** heading in `ROADMAP.md` from the packaged manifest version. Keep packaging rules in the build scripts; the archive should contain the manifest, component, and referenced runtime assets, not Rust source or test cases.

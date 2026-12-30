@@ -1,0 +1,6 @@
+{
+  "entry": "stack",
+  "design": "rib-8.sc",
+  "params": {"slice_mode":"Radial","radial_axis_x_mm":10,"radial_horizontal_count":21,"export_combined":true},
+  "expect": {"error":"invalid_input","message":"Reduce the count"}
+}

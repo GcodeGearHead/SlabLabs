@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 pub(super) type Connection = (String, String, [f64; 3], [[f64; 2]; 2]);
 
+#[derive(Clone)]
 pub(super) struct Part<'a> {
     pub label: String,
     pub island: &'a SliceIsland,
@@ -12,12 +13,30 @@ pub(super) struct Part<'a> {
     roots: BTreeMap<String, [f64; 2]>,
     path: Option<String>,
     mates: BTreeMap<String, [f64; 3]>,
+    radial: Option<RadialStep>,
+    curved: Option<curved::Station>,
+}
+
+#[derive(Clone, Copy)]
+struct RadialStep {
+    rib: usize,
+    angle: f64,
+    family: interlock::Family,
 }
 
 pub(super) fn plan<'a>(
     sets: [&'a [SliceBody]; 2],
     connections: &[Connection],
     interlocked: bool,
+) -> Vec<Part<'a>> {
+    plan_labeled(sets, connections, interlocked, ['A', 'B'])
+}
+
+fn plan_labeled<'a>(
+    sets: [&'a [SliceBody]; 2],
+    connections: &[Connection],
+    interlocked: bool,
+    labels: [char; 2],
 ) -> Vec<Part<'a>> {
     let mut parts = Vec::new();
     let mut bodies = BTreeMap::new();
@@ -31,13 +50,15 @@ pub(super) fn plan<'a>(
                         .or_insert(Some(parts.len()));
                 }
                 parts.push(Part {
-                    label: slice_part_label(['A', 'B'][set], slice, i),
+                    label: slice_part_label(labels[set], slice, i),
                     island,
                     set,
                     plane: slice.plane_offset_mm,
                     roots: BTreeMap::new(),
                     path: None,
                     mates: BTreeMap::new(),
+                    radial: None,
+                    curved: None,
                 });
             }
         }
@@ -61,6 +82,390 @@ pub(super) fn plan<'a>(
     parts
 }
 
+pub(super) fn radial_plan<'a>(
+    ribs: &'a [SliceBody],
+    center: &'a [SliceBody],
+    connections: &[Connection],
+    config: &radial::Config,
+) -> Vec<Part<'a>> {
+    let mut parts = plan_labeled(
+        [ribs, center],
+        connections,
+        config.center_support,
+        ['R', 'C'],
+    );
+    for (part, slice) in parts
+        .iter_mut()
+        .filter(|part| part.set == 0)
+        .zip(ribs.iter().flat_map(|s| s.islands.iter().map(move |_| s)))
+    {
+        part.radial = Some(RadialStep {
+            rib: slice.slice_number,
+            angle: config.angle(slice.slice_number),
+            family: config.family(slice.slice_number),
+        });
+    }
+    parts.sort_by_key(|part| 1 - part.set);
+    parts
+}
+
+pub(super) fn curved_plan<'a>(
+    slices: &'a [SliceBody],
+    plates: &'a [SliceBody],
+    stations: &[curved::Station],
+    connections: &[Connection],
+) -> Vec<Part<'a>> {
+    let mut parts = plan_labeled(
+        [slices, plates],
+        connections,
+        !plates.is_empty(),
+        ['S', 'C'],
+    );
+    let frames = slices
+        .iter()
+        .zip(stations)
+        .flat_map(|(slice, station)| slice.islands.iter().map(move |_| station));
+    for (part, station) in parts.iter_mut().filter(|part| part.set == 0).zip(frames) {
+        part.curved = Some(*station);
+    }
+    parts.sort_by_key(|part| 1 - part.set);
+    parts
+}
+
+struct Footprint {
+    corners: [[f64; 3]; 4],
+    axes: [[f64; 3]; 2],
+    height: [f64; 2],
+}
+
+fn spline_footprint(
+    part: &Part,
+    support: interlock::Family,
+    thickness: f64,
+    travel: f64,
+) -> Result<Footprint, PluginError> {
+    let station = part.curved.unwrap();
+    let out = station.support_approach.unwrap().map(|x| -x);
+    let section = projected(part, station.family, out, support.normal, Some(LINEAR_MM))
+        .ok_or_else(|| {
+            invalid(
+                "curved_spine",
+                format!(
+                    "{} has no closed profile for its insertion check.",
+                    part.label
+                ),
+            )
+        })?;
+    let bounds = |i| {
+        section
+            .iter()
+            .flat_map(|edge| [edge.a[i], edge.b[i]])
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| {
+                [lo.min(x), hi.max(x)]
+            })
+    };
+    let [lo, hi] = bounds(0);
+    let half = thickness / 2.;
+    let corner =
+        |along, across| std::array::from_fn(|i| out[i] * along + station.family.normal[i] * across);
+    let a = part.plane - half;
+    let b = part.plane + half;
+    Ok(Footprint {
+        corners: [
+            corner(lo, a),
+            corner(hi + travel, a),
+            corner(hi + travel, b),
+            corner(lo, b),
+        ],
+        axes: [out, station.family.normal],
+        height: bounds(1),
+    })
+}
+
+fn footprints_overlap(a: &Footprint, b: &Footprint) -> bool {
+    let overlaps = |[lo, hi]: [f64; 2], [other_lo, other_hi]: [f64; 2]| {
+        hi.min(other_hi) - lo.max(other_lo) > LINEAR_MM
+    };
+    overlaps(a.height, b.height)
+        && a.axes.into_iter().chain(b.axes).all(|axis| {
+            let extent = |footprint: &Footprint| {
+                footprint
+                    .corners
+                    .iter()
+                    .map(|&p| dot(p, axis))
+                    .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| {
+                        [lo.min(x), hi.max(x)]
+                    })
+            };
+            overlaps(extent(a), extent(b))
+        })
+}
+
+pub(super) fn validate_spline_interlock(
+    parts: &mut [Part],
+    support: interlock::Family,
+    size: [f64; 3],
+    thickness: f64,
+) -> Result<Value, PluginError> {
+    let travel = dot(size, size).sqrt() + 2. * thickness + 1.;
+    let half = thickness / 2. - PATH_EPS;
+    let mut issues = Vec::new();
+    for i in 0..parts.len() {
+        let (earlier, rest) = parts.split_at_mut(i);
+        let p = &mut rest[0];
+        let Some(station) = p.curved else {
+            p.path = Some(String::new());
+            continue;
+        };
+        let out = station.support_approach.unwrap().map(|x| -x);
+        let across = cross(support.normal, out);
+        let moving_profile = projected(p, station.family, out, support.normal, Some(LINEAR_MM))
+            .ok_or_else(|| {
+                invalid(
+                    "curved_spine",
+                    format!("{} has no closed cut profile.", p.label),
+                )
+            })?;
+        // The swept projections are conservative for other upright slices. Check perpendicular slot bands exactly.
+        let moving = spline_footprint(p, support, thickness, travel)?;
+        let mut obstacles = Vec::new();
+        for earlier_part in earlier {
+            let blocked = if earlier_part.curved.is_some() {
+                footprints_overlap(
+                    &moving,
+                    &spline_footprint(earlier_part, support, thickness, 0.)?,
+                )
+            } else if let Some(fixed) =
+                projected(earlier_part, support, out, across, Some(LINEAR_MM))
+            {
+                let [lo, _] = interlock::band_limits(&moving_profile, earlier_part.plane, half);
+                let center = dot(station.family.normal, across) * p.plane;
+                let [_, hi] = interlock::band_limits(&fixed, center, half);
+                !p.mates.contains_key(&earlier_part.label)
+                    || !lo.is_finite()
+                    || !hi.is_finite()
+                    || hi - lo > PATH_EPS
+            } else {
+                true
+            };
+            if blocked {
+                obstacles.push(earlier_part.label.as_str());
+            }
+        }
+        let issue = if obstacles.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Cannot verify the inward slide past {}. Use fewer slices or thinner stock.",
+                obstacles.join(", ")
+            )
+        };
+        if !issue.is_empty() {
+            issues.push(json!({"step":i+1,"part":p.label,"obstacles":obstacles,"reason":issue}));
+        }
+        p.path = Some(issue);
+    }
+    Ok(json!({"steps":parts.len(),"clear":!parts.is_empty() && issues.is_empty(),"issues":issues}))
+}
+
+pub(super) fn validate_curved(
+    parts: &mut [Part],
+    sketches: &[String],
+    size: [f64; 3],
+    thickness: f64,
+) -> Result<Value, PluginError> {
+    let travel = dot(size, size).sqrt() + 2. * thickness + 1.;
+    let mut earlier = BTreeMap::<String, String>::new();
+    let mut issues = Vec::new();
+    let mut step = 0;
+    for (i, group) in parts
+        .chunk_by_mut(|a, b| a.curved.unwrap().distance == b.curved.unwrap().distance)
+        .enumerate()
+    {
+        let mut obstacles = BTreeSet::new();
+        if !earlier.is_empty() {
+            checkpoint(false)?;
+            let sketch = sketches.get(i).ok_or_else(|| {
+                invalid(
+                    "curved_spine",
+                    "Missing station sketch for insertion check.",
+                )
+            })?;
+            let detail = run_json("sketch.inspect", json!({"sketch":sketch}))?;
+            let regions = material_profile_indices(&detail)?;
+            let name = regeneration::label(format!("Curved insertion test S-{}", i + 1));
+            // A plate moving along its normal sweeps a prism with the same cut profile.
+            let sweep = run_json(
+                "solid.extrude",
+                json!({"sketch":sketch,"profiles":regions,
+                "direction":"positive","start_offset":-thickness/2.,"distance":travel,
+                "operation":"new","name":name,"body_name":name,"exact_regions":true}),
+            )?;
+            let sweep_bodies = sweep["created_bodies"]
+                .as_array()
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| {
+                    invalid(
+                        "curved_spine",
+                        "SolidCraft did not create an insertion test volume.",
+                    )
+                })?;
+            let feature = sweep["feature"].as_u64().ok_or_else(|| {
+                invalid(
+                    "curved_spine",
+                    "SolidCraft did not identify the temporary test feature.",
+                )
+            })?;
+            let prior: Vec<_> = earlier.keys().collect();
+            let result = run_json(
+                "inspect.interference",
+                json!({"bodies":sweep_bodies,"against":prior,"budget_s":4.,"limit":256}),
+            );
+            run_json(
+                "selection.delete",
+                json!({"items":[{"type":"feature","id":feature}]}),
+            )?;
+            let result = result?;
+            if ["pairs_not_checked", "skipped_pairs"]
+                .into_iter()
+                .any(|key| result[key].as_u64().unwrap_or(0) > 0)
+                || result["truncated"] == true
+                || result["budget_exceeded"] == true
+            {
+                return Err(invalid(
+                    "curved_count",
+                    format!(
+                        "S-{} insertion could not be fully checked. Reduce station count or simplify the sections.",
+                        i + 1
+                    ),
+                ));
+            }
+            for hit in result["interferences"].as_array().into_iter().flatten() {
+                if hit["volume_mm3"].as_f64().unwrap_or(0.) > 1e-4 {
+                    for key in ["a", "b"] {
+                        if let Some(label) = hit[key].as_str().and_then(|name| earlier.get(name)) {
+                            obstacles.insert(label.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let obstacles: Vec<_> = obstacles.into_iter().collect();
+        let reason = if obstacles.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Inward path intersects {}. Reduce thickness or station count, or smooth the spine.",
+                obstacles.join(", ")
+            )
+        };
+        for part in group {
+            step += 1;
+            part.path = Some(reason.clone());
+            if !reason.is_empty() {
+                issues.push(
+                    json!({"step":step,"part":part.label,"obstacles":obstacles,"reason":reason}),
+                );
+            }
+            earlier.extend(
+                part.island
+                    .names
+                    .iter()
+                    .map(|name| (name.clone(), part.label.clone())),
+            );
+        }
+    }
+    Ok(json!({"steps":parts.len(),"clear":!parts.is_empty() && issues.is_empty(),"issues":issues}))
+}
+
+pub(super) fn validate_radial(
+    parts: &mut [Part],
+    config: &radial::Config,
+    thickness: f64,
+) -> Result<Value, PluginError> {
+    let mut issues = Vec::new();
+    let horizontal = parts
+        .iter()
+        .filter(|part| part.set == 1)
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut same_rib: Vec<(&str, Vec<BoundarySegment>)> = Vec::new();
+    let mut rib = 0;
+    let mut work = ORDER_WORK_LIMIT;
+    for (i, part) in parts.iter_mut().enumerate() {
+        let Some(step) = part.radial else {
+            part.path = Some(String::new());
+            continue;
+        };
+        if rib != step.rib {
+            rib = step.rib;
+            same_rib.clear();
+        }
+        let footprint = profile_segments(&part.island.profile)?;
+        let minimum = dot(config.axis, step.family.axes.0) + config.clearance;
+        let mut obstacles = Vec::new();
+        let mut center_overlap = None;
+        // Distinct ribs stay in disjoint angular sectors throughout their inward travel.
+        // Islands on one ray share a plane and need an explicit swept-profile check.
+        for (label, other) in &same_rib {
+            work = work.checked_sub(footprint.segments.len().saturating_mul(other.len()))
+                .ok_or_else(|| invalid("section", "Radial insertion check exceeded its work limit. Simplify the rib sections."))?;
+            if coplanar_hit(&footprint.segments, other, -1.) {
+                obstacles.push(*label);
+            }
+        }
+        if !horizontal.is_empty() {
+            let line = step.family.axes.0.map(|x| -x);
+            let across = [
+                cross(line, step.family.normal),
+                cross(radial::CENTER.normal, line),
+            ];
+            let moving = projected(part, step.family, line, across[0], Some(LINEAR_MM));
+            for plate in &horizontal {
+                let fixed = projected(plate, radial::CENTER, line, across[1], Some(LINEAR_MM));
+                let clear = match (moving.as_deref(), fixed) {
+                    (Some(moving), Some(fixed)) => {
+                        let half = thickness / 2. - PATH_EPS;
+                        let moving = interlock::band_limits(moving, plate.plane, half);
+                        let fixed = interlock::band_limits(&fixed, part.plane, half);
+                        let overlap = moving[1] - fixed[0];
+                        let collides = overlap.is_finite() && overlap > PATH_EPS;
+                        if collides {
+                            center_overlap = Some(
+                                center_overlap.map_or(overlap, |prior: f64| prior.max(overlap)),
+                            );
+                        }
+                        half > 0. && !collides
+                    }
+                    _ => false,
+                };
+                if !clear || !part.mates.contains_key(&plate.label) {
+                    obstacles.push(&plate.label);
+                }
+            }
+        }
+        let issue = if footprint.min_x < minimum - LINEAR_MM {
+            format!("{} crosses the required inner clearance.", part.label)
+        } else if obstacles.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Inward path collides with {}. Move the axis or exclude the affected rib.",
+                obstacles.join(", ")
+            )
+        };
+        if !issue.is_empty() {
+            issues.push(
+                json!({"step":i+1,"part":part.label,"obstacles":obstacles,"reason":issue,
+                "center_path_overlap_mm":center_overlap}),
+            );
+        }
+        part.path = Some(issue);
+        same_rib.push((&part.label, footprint.segments));
+    }
+    Ok(json!({"steps":parts.len(),"clear":!parts.is_empty() && issues.is_empty(),"issues":issues}))
+}
+
 fn mixed(part: &Part) -> bool {
     part.mates
         .values()
@@ -73,7 +478,15 @@ fn vector([x, y, z]: [f64; 3]) -> String {
 
 impl Part<'_> {
     fn approach(&self, first_set: usize, families: [interlock::Family; 2]) -> Option<[f64; 3]> {
-        if self.set == first_set {
+        if let Some(radial) = self.radial {
+            Some(radial.family.axes.0.map(|v| if v == 0. { 0. } else { -v }))
+        } else if let Some(station) = self.curved {
+            Some(
+                station
+                    .support_approach
+                    .unwrap_or_else(|| station.family.normal.map(|v| -v)),
+            )
+        } else if self.set == first_set {
             Some(families[self.set].normal.map(|v| -v))
         } else if mixed(self) {
             None
@@ -115,8 +528,8 @@ pub(super) fn step_map(
                 Some("") => "clear",
                 Some(_) => "review",
             };
-            json!({
-                "step": i + 1, "part": p.label, "station_mm": p.plane,
+            let mut step = json!({
+                "step": i + 1, "part": p.label, "station_mm": p.radial.is_none().then_some(p.curved.map_or(p.plane, |station| station.distance)),
                 "sheet": placement.map(|v| v.0),
                 "turn_clockwise_deg": placement.map(|v| if v.1 { 90 } else { 0 }),
                 "direction_xyz": p.approach(parts[0].set, families),
@@ -124,7 +537,14 @@ pub(super) fn step_map(
                 "slots": p.slot_map().map(|(number, mate)| json!({
                     "number":number, "mate":mate, "root_mm":p.roots.get(mate)
                 })).collect::<Vec<_>>()
-            })
+            });
+            if let Some(radial) = p.radial {
+                step["angle_deg"] = json!(radial.angle);
+            }
+            if let Some(station) = p.curved {
+                step["position_mm"] = json!(station.origin);
+            }
+            step
         })
         .collect()
 }
@@ -156,7 +576,11 @@ pub(super) fn expand_steps(
                 });
                 let joint = joins[i.saturating_sub(1)];
                 let face = joint["joint"] == "Puzzle";
-                let family = families[p.set];
+                let family = p
+                    .curved
+                    .map(|station| station.family)
+                    .or(p.radial.map(|step| step.family))
+                    .unwrap_or(families[p.set]);
                 let axis = if joint["axis"] == 0 {
                     family.axes.0
                 } else {
@@ -190,6 +614,33 @@ pub(super) fn expand_steps(
         expanded.push(parent);
     }
     expanded
+}
+
+pub(super) fn replay_split_steps(
+    parts: &[Part],
+    families: [interlock::Family; 2],
+    splits: &[Value],
+    fit: f64,
+) -> bool {
+    if splits.is_empty() {
+        return true;
+    }
+    let steps = expand_steps(parts, &[], families, splits, fit);
+    if steps.iter().any(|step| step["status"] != "clear") {
+        return false;
+    }
+    let positions: BTreeMap<_, _> = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, step)| Some((step["part"].as_str()?, i)))
+        .collect();
+    positions.len() == steps.len()
+        && splits.iter().all(|seam| {
+            let parent = seam["parent"].as_str().and_then(|id| positions.get(id));
+            let first = seam["pieces"][0].as_str().and_then(|id| positions.get(id));
+            let second = seam["pieces"][1].as_str().and_then(|id| positions.get(id));
+            matches!((first, second, parent), (Some(a), Some(b), Some(p)) if a < b && b < p)
+        })
 }
 
 pub(super) fn insertion_steps(result: &mut serde_json::Map<String, Value>, steps: &[Value]) {
@@ -363,26 +814,44 @@ pub(super) fn guide_steps(
         write!(html, "<aside>{}</aside>", escape(warning)).unwrap();
     }
     html.push_str("<p>Transfer each part ID to its part before removing it. Keep the labeled side facing you. Match the teal outline without flipping it. Diagrams are for identification only. Check each step against the same preview number in SolidCraft.</p>");
-    for (i, f) in families
-        .iter()
-        .enumerate()
-        .take(if interlocked { 2 } else { 1 })
-    {
-        write!(
-            html,
-            "<p><b>Set {}</b> · Diagram right {} · Up {} · Face normal {}.</p>",
-            ['A', 'B'][i],
-            vector(f.axes.0),
-            vector(f.axes.1),
-            vector(f.normal)
-        )
-        .unwrap();
-    }
-    html.push_str("<p>Directions use model XYZ. Station is the signed center-plane distance from the model origin along the set normal. Set out a common datum and keep parts parallel within each set.</p>");
-    if interlocked {
-        html.push_str("<p>Orange numbers mark slot roots and match the numbered part list on each card. Support the first set in a temporary jig. Space the planes by the difference in stations. Bring the second set in with open slots facing their mates. Dry-fit only. Approach each fixture station from the positive normal side. Slide the second set along the indicated axes. Stop if anything binds.</p>");
+    let radial = parts.iter().any(|part| part.radial.is_some());
+    let curved = parts.iter().any(|part| part.curved.is_some());
+    let horizontal_count = parts.iter().take_while(|part| part.set == 1).count();
+    if curved && horizontal_count > 0 {
+        html.push_str("<p>Set the support plates at their listed offsets first. Use a temporary jig for multiple support plates. Match each slice to all its slots and slide it inward along the listed XYZ direction.</p>");
+    } else if curved {
+        html.push_str("<p>Support each plate at its listed position and angle. The station distance is measured along the spine. Bring each plate in along the listed XYZ direction. Dry-fit with an external fixture before securing the plates.</p>");
+    } else if radial {
+        if horizontal_count > 1 {
+            html.push_str("<p>Hold the horizontal slices level in a temporary jig at their listed Z heights. Place them in order from bottom to top. Match each rib to its slots on all slices and slide it inward in one motion. Dry-fit before securing the assembly.</p>");
+        } else if horizontal_count == 1 {
+            html.push_str("<p>Set C-1 level first. Its diagram uses world +X to the right and +Y up. Match each rib to its numbered slot and slide it inward until the two slots seat. Dry-fit before securing the assembly.</p>");
+        } else {
+            html.push_str("<p>Hold the loose ribs in an external fixture.</p>");
+        }
+        html.push_str("<p>Rib angles are measured counterclockwise from world +X, viewed from above. In each rib diagram, right points away from the axis and up follows +Z.</p>");
     } else {
-        html.push_str("<p>Build along the A normal. Gray shows the preceding layer at its actual alignment. Keep pieces at the same station side by side. Dry-fit the entire stack before bonding.</p>");
+        for (i, f) in families
+            .iter()
+            .enumerate()
+            .take(if interlocked { 2 } else { 1 })
+        {
+            write!(
+                html,
+                "<p><b>Set {}</b> · Diagram right {} · Up {} · Face normal {}.</p>",
+                ['A', 'B'][i],
+                vector(f.axes.0),
+                vector(f.axes.1),
+                vector(f.normal)
+            )
+            .unwrap();
+        }
+        html.push_str("<p>Directions use model XYZ. Station is the signed center-plane distance from the model origin along the set normal. Set out a common datum and keep parts parallel within each set.</p>");
+        if interlocked {
+            html.push_str("<p>Orange numbers mark slot roots and match the numbered part list on each card. Support the first set in a temporary jig. Space the planes by the difference in stations. Bring the second set in with open slots facing their mates. Dry-fit only. Approach each fixture station from the positive normal side. Slide the second set along the indicated axes. Stop if anything binds.</p>");
+        } else {
+            html.push_str("<p>Build along the A normal. Gray shows the preceding layer at its actual alignment. Keep pieces at the same station side by side. Dry-fit the entire stack before bonding.</p>");
+        }
     }
     if let Some(d) = rod {
         write!(html,"<p>Use {d:.2} mm dowels. Match the holes shown in each outline and slide the layer onto its matching rods. Support pieces without registration holes separately.</p>").unwrap();
@@ -485,7 +954,24 @@ pub(super) fn guide_steps(
             .find(|step| step["part"] == *id)
             .and_then(|v| v["step"].as_u64())
             .unwrap_or(i as u64 + 1);
-        write!(html,"<article id='step-{number}'><section><label><input type='checkbox'> Step {number} &nbsp; {id}</label><small>Station {:.2} mm",p.plane).unwrap();
+        write!(html,"<article id='step-{number}'><section><label><input type='checkbox'> Step {number} &nbsp; {id}</label><small>").unwrap();
+        if let Some(station) = p.curved {
+            write!(
+                html,
+                "Station {:.2} mm · XYZ {} mm",
+                station.distance,
+                vector(station.origin)
+            )
+            .unwrap();
+        } else if let Some(radial) = p.radial {
+            write!(html, "Rib angle {:.2}°", radial.angle).unwrap();
+        } else if radial {
+            write!(html, "Horizontal slice · Z {:.2} mm", p.plane).unwrap();
+        } else if curved {
+            write!(html, "Support plate · offset {:.2} mm", p.plane).unwrap();
+        } else {
+            write!(html, "Station {:.2} mm", p.plane).unwrap();
+        }
         if !children.is_empty() {
             html.push_str(" · Insert the assembled parent after joining all pieces.")
         }
@@ -542,7 +1028,16 @@ pub(super) fn guide_steps(
                     .rem_euclid(360.);
                 write!(html,"<p>Engage {mates} together. Slide toward the open ends of this part’s slots, <b>{angle:.1}° clockwise from diagram top</b> {}. Check that all slot roots seat together.</p>",vector(dir)).unwrap();
             }
-        } else {
+        } else if radial || curved {
+            let mates = p
+                .slot_map()
+                .map(|(i, m)| format!("{i} → {m}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !mates.is_empty() {
+                write!(html, "<p>Slot matches {mates}.</p>").unwrap();
+            }
+        } else if !curved {
             if station != Some(p.plane) {
                 if let Some(last) = station {
                     gap = p.plane - last - thickness;
@@ -618,11 +1113,12 @@ fn projected(
     family: interlock::Family,
     line: [f64; 3],
     across: [f64; 3],
+    chord: Option<f64>,
 ) -> Option<Vec<BoundarySegment>> {
     let point = |p: [f64; 2]| {
         [line, across].map(|v| p[0] * dot(v, family.axes.0) + p[1] * dot(v, family.axes.1))
     };
-    let edges = boundary_segments(&part.island.profile.entities).ok()?;
+    let edges = boundary_segments_with_chord(&part.island.profile.entities, chord).ok()?;
     if edges.is_empty() {
         return None;
     }
@@ -743,30 +1239,97 @@ fn crossing_hit(
     })
 }
 
+struct InsertionPaths {
+    line: [f64; 3],
+    cos: f64,
+    sin: f64,
+    thickness: f64,
+    outlines: Vec<Option<Vec<BoundarySegment>>>,
+}
+
+impl InsertionPaths {
+    fn new(
+        parts: &[Part],
+        families: [interlock::Family; 2],
+        interlocked: bool,
+        thickness: f64,
+    ) -> Self {
+        let cos = dot(families[0].normal, families[1].normal);
+        let axis = cross(families[0].normal, families[1].normal);
+        let sin = dot(axis, axis).sqrt();
+        let line = axis.map(|x| x / sin.max(PATH_EPS));
+        let across = [
+            cross(line, families[0].normal),
+            cross(families[1].normal, line),
+        ];
+        let outlines = parts
+            .iter()
+            .map(|p| {
+                if interlocked && sin > PATH_EPS {
+                    projected(p, families[p.set], line, across[p.set], None)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        Self {
+            line,
+            cos,
+            sin,
+            thickness,
+            outlines,
+        }
+    }
+
+    fn needs_sweep(&self, moving: &Part, fixed: &Part, slide: bool) -> bool {
+        let distance = moving.plane - fixed.plane;
+        let separation = if slide { distance.abs() } else { distance };
+        moving.set != fixed.set || separation < self.thickness - PATH_EPS
+    }
+
+    fn hits(&self, [moving, fixed]: [&Part; 2], [i, j]: [usize; 2], slide: bool) -> Option<bool> {
+        if !self.needs_sweep(moving, fixed, slide) {
+            return Some(false);
+        }
+        if moving.set == fixed.set && !slide {
+            return Some((moving.plane - fixed.plane).abs() > PATH_EPS);
+        }
+        let (a, b) = (self.outlines[i].as_ref()?, self.outlines[j].as_ref()?);
+        let sign = if slide {
+            dot(*moving.mates.values().next()?, self.line).signum()
+        } else {
+            0.0
+        };
+        Some(if moving.set == fixed.set {
+            coplanar_hit(a, b, sign)
+        } else {
+            crossing_hit(
+                [a, b],
+                [moving.plane, fixed.plane],
+                self.cos,
+                self.sin,
+                self.thickness,
+                sign,
+            )
+        })
+    }
+
+    fn work(&self, moving: &Part, fixed: &Part, [i, j]: [usize; 2], slide: bool) -> usize {
+        if !self.needs_sweep(moving, fixed, slide) || (!slide && moving.set == fixed.set) {
+            return 1;
+        }
+        let [a, b] = [i, j].map(|n| self.outlines[n].as_ref().map_or(0, Vec::len));
+        a.saturating_mul(b).max(1)
+    }
+}
+
 pub(super) fn validate(
     parts: &mut [Part],
     families: [interlock::Family; 2],
     interlocked: bool,
     thickness: f64,
 ) -> Value {
-    let cos = dot(families[0].normal, families[1].normal);
-    let axis = cross(families[0].normal, families[1].normal);
-    let sin = dot(axis, axis).sqrt();
-    let line = axis.map(|x| x / sin.max(PATH_EPS));
-    let across = [
-        cross(line, families[0].normal),
-        cross(families[1].normal, line),
-    ];
-    let outlines: Vec<_> = parts
-        .iter()
-        .map(|p| {
-            if interlocked && sin > PATH_EPS {
-                projected(p, families[p.set], line, across[p.set])
-            } else {
-                None
-            }
-        })
-        .collect();
+    let paths = InsertionPaths::new(parts, families, interlocked, thickness);
     let mut issues = Vec::new();
     for i in 0..parts.len() {
         let (earlier, rest) = parts.split_at_mut(i);
@@ -774,41 +1337,16 @@ pub(super) fn validate(
         let slide = earlier.first().is_some_and(|first| p.set != first.set);
         let mut conflicts = Vec::new();
         let mut reason = None;
-        if interlocked && (sin <= PATH_EPS || p.mates.is_empty() || outlines[i].is_none()) {
+        if interlocked && (p.mates.is_empty() || paths.outlines[i].is_none()) {
             reason = Some("Missing verified joint, direction or cut profile");
         } else if slide && mixed(p) {
             reason = Some("Slots require opposing insertion directions");
         } else {
-            let sign = if slide {
-                dot(*p.mates.values().next().unwrap(), line).signum()
-            } else {
-                0.
-            };
             for (j, other) in earlier.iter().enumerate() {
-                if p.set == other.set {
-                    let distance = p.plane - other.plane;
-                    if distance >= thickness - PATH_EPS {
-                        continue;
-                    }
-                    if !slide && distance.abs() <= PATH_EPS {
-                        continue;
-                    }
-                    if !slide {
-                        conflicts.push(other.label.as_str());
-                        continue;
-                    }
-                }
-                let (Some(a), Some(b)) = (&outlines[i], &outlines[j]) else {
-                    reason = Some("Earlier cut profile unavailable");
-                    continue;
-                };
-                let hit = if p.set == other.set {
-                    coplanar_hit(a, b, sign)
-                } else {
-                    crossing_hit([a, b], [p.plane, other.plane], cos, sin, thickness, sign)
-                };
-                if hit {
-                    conflicts.push(other.label.as_str());
+                match paths.hits([p, other], [i, j], slide) {
+                    Some(true) => conflicts.push(other.label.as_str()),
+                    Some(false) => (),
+                    None => reason = Some("Earlier cut profile unavailable"),
                 }
             }
         }
@@ -829,9 +1367,207 @@ pub(super) fn validate(
     json!({"steps":parts.len(),"clear":!parts.is_empty() && issues.is_empty(),"issues":issues})
 }
 
+pub(super) const ORDER_WORK_LIMIT: usize = 1_000_000;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum OrderFailure {
+    NoOrder,
+    Budget,
+    Unavailable,
+    ReplayFailed,
+}
+
+pub(super) fn alternative<'a>(
+    parts: &[Part<'a>],
+    families: [interlock::Family; 2],
+    thickness: f64,
+    mut search_budget: usize,
+) -> Result<(Vec<Part<'a>>, Value), OrderFailure> {
+    if parts.len() > 128 {
+        return Err(OrderFailure::Budget);
+    }
+    let paths = InsertionPaths::new(parts, families, true, thickness);
+    let first = parts.first().ok_or(OrderFailure::Unavailable)?.set;
+    if parts.iter().zip(&paths.outlines).any(|(p, edges)| {
+        edges.is_none()
+            || p.mates
+                .values()
+                .next()
+                .is_none_or(|dir| dot(*dir, paths.line).abs() <= PATH_EPS)
+    }) || !parts.iter().any(|p| p.set != first)
+    {
+        return Err(OrderFailure::Unavailable);
+    }
+    for fixture in [first, 1 - first] {
+        if parts.iter().any(|p| p.set != fixture && mixed(p)) {
+            continue;
+        }
+        let Some(order) = order_for_fixture(parts, &paths, fixture, &mut search_budget)? else {
+            continue;
+        };
+        let mut replay_budget = ORDER_WORK_LIMIT;
+        for (position, &i) in order.iter().enumerate() {
+            for &j in &order[..position] {
+                replay_budget = replay_budget
+                    .checked_sub(paths.work(&parts[i], &parts[j], [i, j], parts[i].set != fixture))
+                    .ok_or(OrderFailure::Budget)?;
+            }
+        }
+        let mut candidate: Vec<_> = order.into_iter().map(|i| parts[i].clone()).collect();
+        let replay = validate(&mut candidate, families, true, thickness);
+        return if replay["clear"] == true {
+            Ok((candidate, replay))
+        } else {
+            Err(OrderFailure::ReplayFailed)
+        };
+    }
+    Err(OrderFailure::NoOrder)
+}
+
+fn order_for_fixture(
+    parts: &[Part],
+    paths: &InsertionPaths,
+    fixture: usize,
+    budget: &mut usize,
+) -> Result<Option<Vec<usize>>, OrderFailure> {
+    let mut successors = vec![Vec::new(); parts.len()];
+    let mut prerequisites = vec![0; parts.len()];
+    for (i, moving) in parts.iter().enumerate() {
+        let slide = moving.set != fixture;
+        for (j, fixed) in parts.iter().enumerate() {
+            if i == j || (!slide && fixed.set != fixture) {
+                continue;
+            }
+            *budget = budget
+                .checked_sub(paths.work(moving, fixed, [i, j], slide))
+                .ok_or(OrderFailure::Budget)?;
+            if paths
+                .hits([moving, fixed], [i, j], slide)
+                .ok_or(OrderFailure::Unavailable)?
+            {
+                if moving.set != fixed.set {
+                    return Ok(None);
+                }
+                // This obstacle has to be placed after the moving part.
+                successors[i].push(j);
+                prerequisites[j] += 1;
+            }
+        }
+    }
+    let mut order = Vec::with_capacity(parts.len());
+    for set in [fixture, 1 - fixture] {
+        let group = parts.iter().enumerate().filter(|(_, p)| p.set == set);
+        let mut ready: BTreeSet<_> = group
+            .clone()
+            .filter(|(i, _)| prerequisites[*i] == 0)
+            .map(|(i, _)| i)
+            .collect();
+        let end = order.len() + group.count();
+        while let Some(i) = ready.pop_first() {
+            order.push(i);
+            for &j in &successors[i] {
+                prerequisites[j] -= 1;
+                if prerequisites[j] == 0 {
+                    ready.insert(j);
+                }
+            }
+        }
+        if order.len() != end {
+            return Ok(None);
+        }
+    }
+    Ok(Some(order))
+}
+
 #[cfg(test)]
 mod insertion_tests {
     use super::*;
+
+    #[test]
+    fn alternate_prefix_replays_insertion_and_split_dependencies() {
+        let families = [[1., 0., 0.], [0., 1., 0.]].map(|normal| interlock::Family {
+            normal,
+            axes: plane_axes(normal, 0.),
+        });
+        let line = cross(families[0].normal, families[1].normal);
+        let islands = [(-2., 0., 0), (4., 6., 1), (0., 2., 1)].map(|(lo, hi, set)| {
+            let across = if set == 0 {
+                cross(line, families[0].normal)
+            } else {
+                cross(families[1].normal, line)
+            };
+            let axes = families[set].axes;
+            let project = |[x, y]: [f64; 2]| {
+                [axes.0, axes.1].map(|axis| x * dot(line, axis) + y * dot(across, axis))
+            };
+            SliceIsland {
+                names: Vec::new(),
+                profile: DxfPart {
+                    slice: 1,
+                    label: String::new(),
+                    entities: rect(lo, hi, -3., 3.)
+                        .iter()
+                        .map(|edge| {
+                            let [x, y] = project(edge.a);
+                            let [u, v] = project(edge.b);
+                            DxfEntity {
+                                kind: "LINE".to_owned(),
+                                layer: "CUT".to_owned(),
+                                pairs: [(10, x), (20, y), (11, u), (21, v)]
+                                    .map(|(code, value)| (code, value.to_string()))
+                                    .to_vec(),
+                            }
+                        })
+                        .collect(),
+                    min_x: 0.,
+                    min_y: 0.,
+                    max_x: 0.,
+                    max_y: 0.,
+                },
+            }
+        });
+        let mut parts = ["A-1", "B-1.1", "B-1.2"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| Part {
+                label: label.to_owned(),
+                island: &islands[i],
+                set: usize::from(i != 0),
+                plane: 0.,
+                roots: BTreeMap::new(),
+                path: None,
+                mates: BTreeMap::from([(
+                    if i == 0 { "B-1.2" } else { "A-1" }.to_owned(),
+                    if i == 0 { line } else { line.map(|x| -x) },
+                )]),
+                radial: None,
+                curved: None,
+            })
+            .collect::<Vec<_>>();
+        let blocked = validate(&mut parts, families, true, 3.);
+        assert_eq!(blocked["issues"][0]["part"], "B-1.2");
+        assert!(matches!(
+            alternative(&parts, families, 3., 1),
+            Err(OrderFailure::Budget)
+        ));
+        let (candidate, replay) = alternative(&parts, families, 3., ORDER_WORK_LIMIT).unwrap();
+        assert_eq!(replay["clear"], true);
+        assert_eq!(
+            candidate
+                .iter()
+                .map(|part| part.label.as_str())
+                .collect::<Vec<_>>(),
+            ["A-1", "B-1.2", "B-1.1"]
+        );
+        assert_eq!(parts[1].label, "B-1.1");
+        let seams = [
+            json!({"parent":"A-1","id":"A-1-J1","joint":"Puzzle","axis":0,
+            "pieces":["A-1-S1","A-1-S2"]}),
+        ];
+        assert!(replay_split_steps(&candidate, families, &seams, 0.));
+        assert!(!replay_split_steps(&candidate, families, &seams, -0.1));
+    }
+
     fn rect(x: f64, end: f64, y: f64, top: f64) -> Vec<BoundarySegment> {
         let points = [[x, y], [end, y], [end, top], [x, top]];
         (0..4)

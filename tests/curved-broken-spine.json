@@ -1,0 +1,7 @@
+{
+  "entry":"stack", "design":"arc-5.sc",
+  "params":{"body":"Arc-5","slice_mode":"Curved","curved_count":5,"export_combined":true,
+    "curved_spine":[{"type":"external_sketch_curve","sketch":5,"id":"left"},
+                    {"type":"external_sketch_curve","sketch":5,"id":"right"}]},
+  "expect":{"error":"invalid_input","message":"Spine gap"}
+}

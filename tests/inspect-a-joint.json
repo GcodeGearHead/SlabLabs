@@ -1,0 +1,42 @@
+{
+  "entry": "stack",
+  "design": "assembly-reorder.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 4,
+    "omit_slices_a": "1,4",
+    "set2_enabled": true,
+    "set2_distribution": "count",
+    "set2_slice_count": 4,
+    "omit_slices_b": "1,4",
+    "set2_rotation_x_deg": -90,
+    "inspect_joint": "A-2/B-2.2",
+    "create_editable_layout": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "joint_list": [
+          {"number": 1, "joint_id": "A-2/B-2.2", "status": "verified"},
+          {"number": 2, "joint_id": "A-2/B-3", "status": "verified"},
+          {"number": 3, "joint_id": "A-3/B-2.1", "status": "verified"},
+          {"number": 4, "joint_id": "A-3/B-3", "status": "verified"}
+        ],
+        "joint_inspection": {
+          "status": "selected",
+          "selected": {
+            "parts": ["A-2", "B-2.2"],
+            "type": "Half-lap",
+            "fit_allowance_mm": 0,
+            "slots": [
+              {"part": "A-2", "mate": "B-2.2", "reference": "A-2/B-2.2"},
+              {"part": "B-2.2", "mate": "A-2", "reference": "B-2.2/A-2"}
+            ]
+          },
+          "highlighted_parts": []
+        },
+        "files": []
+      }
+    }
+  }
+}

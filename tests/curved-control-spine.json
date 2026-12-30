@@ -1,0 +1,7 @@
+{
+  "entry":"stack", "design":"arc-5.sc",
+  "params":{"body":"Arc-5","slice_mode":"Curved","curved_count":5,"create_editable_layout":false,
+    "curved_spine":[{"type":"external_sketch_curve","sketch":8,"id":"s1"}]},
+  "expect":{"reply":{"result":{"part_labels":["S-1","S-2","S-3","S-4","S-5","C-1"],
+    "insertion":{"clear":true,"steps":6},"files":[]}}}
+}

@@ -18,10 +18,10 @@ The maintainer's [desktop results](split-planning.md#desktop-results) cover join
 
 ### Desktop retest
 
-The maintainer passed A (arrows) and C (interference) on 0.6.56. Test B remains open. Use the local 0.6.57 ZIP and a disposable [box](box_reference.sc). Set original size, one slice, X 90°, Z 0°, 3 mm material, zero kerf and fit, Fixed stock, 5 mm margins and splitting on. Reset the override to Use job. Use a fresh export prefix for each run.
+The maintainer passed A (arrows) and C (interference) on 0.6.56. The maintainer passed desktop Test B with the rebuilt local 0.6.58 package. The hint below **Preview seam number** switched from S1/S2 to S2/S3 when the selector changed from 1 to 2. Use a disposable [box](box_reference.sc). Set original size, one slice, X 90°, Z 0°, 3 mm material, zero kerf and fit, Fixed stock, 5 mm margins and splitting on. Reset the override to Use job. Use a fresh export prefix for each run.
 
 1. **Arrows** — Choose Butt on 80 × 80 mm stock. Export a guide and combined DXF with **Engrave Butt arrows in DXF** off. Expect one orange arrow on each child and two on the assembled parent. Turn engraving on and reapprove. The same arrows should appear in both guides, with six ENGRAVE_GUIDES strokes only in the second DXF.
-2. **Seam selection** — Set stock to 50 × 80 mm. In **Assembly**, set **Assembly preview step** to 0. In **Manufacturing**, switch **Preview seam number** from 1 to 2. This selector starts at 1. Check Messages for S1/S2 then S2/S3. Equal strips can look alike. Return to seam 1 before restoring 80 × 80 mm stock.
+2. **Seam selection** — With the rebuilt local ZIP, set stock to 50 × 80 mm and choose Butt. In **Assembly**, set **Assembly preview step** to 0. In **Manufacturing**, switch **Preview seam number** from 1 to 2. Read the hint below the selector. It should show A-1-S1 and A-1-S2 (A-1-J1), then A-1-S2 and A-1-S3 (A-1-J2). Equal strips can look alike. Return to seam 1 before restoring 80 × 80 mm stock.
 3. **Fit** — Choose Puzzle directly under Joint. Turn off assembly export and insertion checks. Enter −0.10 mm fit. Expect a warning beside the fit field and step 2 interference at A-1-J1 in Messages. Never fabricate the interference example. Restore zero fit to clear the warning.
 
 

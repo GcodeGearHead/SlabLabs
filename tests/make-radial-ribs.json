@@ -1,0 +1,21 @@
+{
+  "entry": "stack",
+  "design": "rib-8.sc",
+  "params": {
+    "body": "Rib-8",
+    "slice_mode": "Radial",
+    "radial_axis_x_mm": 10,
+    "radial_axis_y_mm": 0,
+    "radial_count": 8,
+    "radial_start_deg": 0,
+    "create_editable_layout": false,
+    "validate_insertion": true
+  },
+  "expect": {"reply": {"result": {
+    "part_labels": ["R-1", "R-2", "R-3", "R-4", "R-5", "R-6", "R-7", "R-8", "C-1"],
+    "radial": {"center_slice":{"id":"C-1","z_mm":0}},
+    "assembly_steps":["C-1","R-1","R-2","R-3","R-4","R-5","R-6","R-7","R-8"],
+    "insertion": {"clear": true, "steps": 9},
+    "files": []
+  }}}
+}

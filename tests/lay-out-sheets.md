@@ -134,6 +134,63 @@ sets the row height beside 80 mm tall neighbors, leaving 20 mm of unused
 height above those parts in addition to spacing. The contour pass only
 commits changes that empty a sheet.
 
+## Pre-Phase 12 export repair checks
+
+The local package passed 67 Rust tests and all eight cases on SolidCraft CLI
+0.76.0. Revision-bound approval let both single-set Cat runs export. Independent
+parsing matched DXF and PDF cut bounds within 0.0001 mm, with the same closed
+paths and part labels on each 400 × 400 mm sheet.
+
+| Case | Parts | Closed holes | Output |
+| --- | ---: | ---: | --- |
+| cat-y20 | 25 | 0 | DXF and PDF |
+| cat-y20-set2 | 55 | — | Editable layout including B-4.3. Critical findings blocked files. |
+| cat-y20-vector | 25 | 0 | DXF and PDF |
+| concave-x8 | 17 | 0 | DXF and PDF |
+| concave-y20 | 24 | 0 | DXF and PDF |
+| concave-contour-nesting | 17 | 0 | DXF and PDF |
+| concave-hollow-y32-z90 | 27 | 14 | DXF and PDF |
+| concave-hollow-z90 | 13 | 0 | DXF and PDF. Openings meet the outer edges. |
+
+### Historical five-island Cat replay
+
+On SolidCraft CLI 0.75.0, use the original cat-y20-vector fixture with A
+rotations X/Y/Z = 0/20/90, **Spacing** distribution at 3 mm and 3 mm stock.
+The published v0.6.58 package reproduced the open or invalid cut path at A-4.4.
+With revision-bound warning approval, the rebuilt package exported 32 parts
+on one sheet. A-4.1 through A-4.5 each had one closed path in both DXF and
+PDF. Independent parsing matched the vertices to 0.0001 mm and measured
+respective cut areas of 38.339663, 57.651974, 47.761923, 36.927923 and
+0.117031 mm². The Count-mode smoke cases on 0.76.0 have three islands at A-4.
+
+Install the local [SlabLabs ZIP](../dist/slablabs.zip) in SolidCraft and approve
+the file command plus a disposable exports folder. Open a fresh copy of the
+fixture design for each run. Keep original model size, 3 mm material and
+**Count** distribution with 20 requested slices per enabled set. Under
+**Manufacturing**, toggle **Sheet sizing** from Automatic to Fixed and back.
+Both stock dimensions should appear in Fixed and disappear in Automatic.
+
+| Case | Fixture and settings |
+| --- | --- |
+| cat-y20, cat-y20-vector | tests/cat_model.sc, A rotations X/Y/Z = 0/20/90 |
+| cat-y20-set2 | Same Cat, A = 0/0/90 and B = 0/20/90 |
+| concave-x8 | tests/concave_reference.sc, A = 8/0/90 |
+| concave-y20 | Same concave model, A = 0/20/90 |
+| concave-contour-nesting | Same as concave-x8, with **Nesting method** set to contours |
+| concave-hollow-y32-z90 | Same concave model, A = 0/32.1/90, 5 mm wall |
+| concave-hollow-z90 | Same concave model, A = 0/0/90, 5 mm wall |
+
+For both hollow cases enable hollowing and remove the outside face at Y = +40 mm
+near X = 41.716 mm, Z = 20 mm. Select **Combined DXF with all sheets**,
+**PDF sheets**, and **Create editable sheet layout**. Preview, review warnings
+for this revision, then acknowledge them and run. The two-direction Cat should
+build editable layouts including B-4.3. Critical interlock findings should
+withhold file output.
+
+Open the DXF in millimetres and the PDF at Actual Size. Check the same part IDs
+on each sheet, closed outlines and closed holes. Compare the cut dimensions
+and check that the hollow openings remain visible in both formats.
+
 ## 0.6.40 follow-up
 
 The box-free-rectangles case reproduces the reported sheet settings.

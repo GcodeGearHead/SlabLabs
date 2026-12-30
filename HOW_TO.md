@@ -1,6 +1,6 @@
 # SlabLabs How To Manual
 
-For SlabLabs 0.6.58 on SolidCraft. All lengths are in millimetres. Angles are in degrees.
+For SlabLabs 0.6.59 on the latest SolidCraft release. All lengths are in millimetres. Angles are in degrees.
 
 [First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
 
@@ -148,6 +148,12 @@ If the source disappeared, restore it or enter another valid body name and gener
 | Align a stacked model | In **The Slabs**, enable **Connect slices with dowel holes** to reveal Dowel diameter. Inspect highlighted islands and hole placement before cutting. |
 | Make interlocking ribs | In **The Slabs**, enable **Interlock with a second slice direction**. Set its distribution, rotations and omissions independently. Dowel controls for stacked slices disappear. Keep the directions nonparallel. |
 | Inspect assembly | Under **Assembly**, leave **Assembly preview step** at 0 for all parts. Increase it to reveal the sequence. Run still includes every retained part. |
+
+## Make Radial or Spline slices
+
+- **Radial** spaces vertical ribs around a vertical axis. Set the axis position and rib count under **The Slabs**. One horizontal slice interlocks with the ribs by default. Change **Horizontal slice count** for more supports.
+- **Spline** places slices perpendicular to an editable sketch path. Pick the curves in order under **Spline path**. A planar path gets one centered, slotted support plate by default. Change **Support plate count** for more supports or turn off **Interlock with support plates** for a spatial path. **Top of first slice** sets the cut profile's starting orientation. **Rotate slice layout** turns the profiles on the sheet.
+- In **Assembly**, use **Assembly preview step** to watch the support plates appear before the ribs or slices. Turn on **Printable assembly guide** for matching part and slot IDs.
 
 ## Export and assemble
 

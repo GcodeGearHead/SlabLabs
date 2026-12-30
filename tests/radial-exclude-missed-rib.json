@@ -1,0 +1,11 @@
+{
+  "entry": "stack",
+  "design": "miss-8.sc",
+  "params": {"body":"Miss-8","slice_mode":"Radial","radial_axis_x_mm":10,"radial_exclusions":"8","create_editable_layout":false},
+  "expect": {"reply":{"result":{
+    "part_labels":["R-1","R-2","R-3","R-4","R-5","R-6","R-7","C-1"],
+    "assembly_steps":["C-1","R-1","R-2","R-3","R-4","R-5","R-6","R-7"],
+    "insertion":{"clear":true,"steps":8},
+    "files":[]
+  }}}
+}

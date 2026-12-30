@@ -14,6 +14,29 @@ fn run(part: &DxfPart, p: &Value, fuel: usize) -> Result<Plan, String> {
 }
 
 #[test]
+fn test_b_hint_tracks_the_selected_pair() {
+    let parent = polygon(
+        "A-1",
+        1,
+        &[[0., 0.], [100., 0.], [100., 60.], [0., 60.]],
+        vec![],
+    )
+    .unwrap();
+    let mut params = job("Butt");
+    params["sheet_width_mm"] = json!(50);
+    params["sheet_height_mm"] = json!(80);
+    params["stock_rotation"] = json!(false);
+    for (number, expected) in [
+        (1, Some("Active pair: A-1-S1 and A-1-S2 (A-1-J1)")),
+        (2, Some("Active pair: A-1-S2 and A-1-S3 (A-1-J2)")),
+        (3, None),
+    ] {
+        params["split_seam"] = json!(number);
+        assert_eq!(seam_pair_hint(&params, 3., &parent).as_deref(), expected);
+    }
+}
+
+#[test]
 fn sc03_fixed_stock_comparisons() {
     let square = &[[0., 0.], [50., 0.], [50., 50.], [0., 50.]][..];
     let lower = &[[0., 0.], [100., 0.], [0., 100.]][..];

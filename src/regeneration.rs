@@ -41,10 +41,13 @@ fn settings_key(params: &Value) -> String {
                     | "split_details"
                     | "spacing_auto_reference_mm"
                     | "set2_spacing_auto_reference_mm"
+                    | "slice_mode_state"
+                    | "reset_slice_mode"
                     | "file_prefix"
                     | "regeneration"
             ) && !k.starts_with("profile_")
                 && !k.starts_with("export_")
+                && !profiles::inactive_slice_field(k, params)
         });
     }
     digest(&p)
@@ -432,6 +435,13 @@ impl Job {
                 && !names.iter().any(|s| {
                     [
                         "Stack Set ",
+                        "Radial R-",
+                        "Radial C-",
+                        "Radial slot ",
+                        "Curved S-",
+                        "Spline S-",
+                        "Spline C-",
+                        "Spline slot ",
                         "Sheet ",
                         "Dowel Hole ",
                         "Interlock ",

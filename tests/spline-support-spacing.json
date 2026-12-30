@@ -1,0 +1,6 @@
+{
+  "entry":"stack", "design":"arc-5.sc",
+  "params":{"body":"Arc-5","slice_mode":"Curved","curved_count":5,"curved_support_count":8,
+    "curved_spine":[{"type":"external_sketch_curve","sketch":4,"id":"spine"}]},
+  "expect":{"error":"invalid_input","message":"Support plates would overlap"}
+}

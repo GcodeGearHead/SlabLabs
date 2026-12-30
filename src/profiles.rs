@@ -1,5 +1,6 @@
 use super::*;
 use craft::plugin::user_storage;
+use std::collections::BTreeMap;
 type ResultOf<T> = Result<T, PluginError>;
 const KEY: &str = "profiles-v4";
 fn version(kind: &str) -> u64 {
@@ -114,6 +115,139 @@ const SETS: &[&str] = &[
     "repair_limit_mm",
 ];
 const JOINT: &[&str] = &["connect_slices", "rod_diameter_mm", "validate_insertion"];
+const SET_A: &[&str] = &[
+    "distribution",
+    "slice_count",
+    "spacing_mm",
+    "omit_slices_a",
+    "rotation_x_deg",
+    "rotation_y_deg",
+    "rotation_z_deg",
+    "spacing_auto_reference_mm",
+];
+const SET_B: &[&str] = &[
+    "set2_distribution",
+    "set2_slice_count",
+    "set2_spacing_mm",
+    "omit_slices_b",
+    "set2_rotation_x_deg",
+    "set2_rotation_y_deg",
+    "set2_rotation_z_deg",
+    "set2_spacing_auto_reference_mm",
+];
+const DOWELS: &[&str] = &["connect_slices", "rod_diameter_mm"];
+const MODEL: &[&str] = &[
+    "size_mode",
+    "size_longest_mm",
+    "size_x_mm",
+    "size_y_mm",
+    "size_z_mm",
+    "hollow_model",
+    "shell_thickness_mm",
+    "repair_limit_mm",
+];
+
+pub(super) fn inactive_slice_field(key: &str, params: &Value) -> bool {
+    let standard = !radial::active(params) && !curved::active(params);
+    if radial::FIELDS.contains(&key) {
+        return !radial::active(params);
+    }
+    if curved::FIELDS.contains(&key) || key == "curved_spine" {
+        return !curved::active(params);
+    }
+    if key == "slice_mode" {
+        return standard;
+    }
+    !standard
+        && (SET_A.contains(&key)
+            || SET_B.contains(&key)
+            || DOWELS.contains(&key)
+            || key == "set2_enabled")
+}
+
+pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Map<String, Value>) {
+    let radial = radial::active(values);
+    let curved = curved::active(values);
+    let standard = !radial && !curved;
+    let interlocked = values["set2_enabled"] == true;
+    let preset = !text(values, "fabrication_preset").is_empty();
+    let mut state =
+        serde_json::from_str::<Value>(text(values, "slice_mode_state")).unwrap_or(json!({}));
+    if !state.is_object() {
+        state = json!({});
+    }
+    let mode = if interlocked {
+        "Interlocked"
+    } else {
+        "Stacked"
+    };
+    let mut set = |key: &str, value: &Value| {
+        values[key] = value.clone();
+        patches.entry(key).or_insert(json!({}))["value"] = value.clone();
+    };
+    if standard && !preset && state.get("standard").is_some_and(|last| last != mode) {
+        for &key in SET_A {
+            if let Some(value) = state[mode].get(key) {
+                set(key, value);
+            }
+        }
+    }
+    if values["reset_slice_mode"] == true {
+        if !preset {
+            let fields = schema();
+            let groups: &[&[&str]] = if radial {
+                &[radial::FIELDS]
+            } else if curved {
+                &[curved::FIELDS]
+            } else if interlocked {
+                &[SET_A, SET_B]
+            } else {
+                &[SET_A, DOWELS]
+            };
+            for key in groups.iter().flat_map(|fields| fields.iter().copied()) {
+                values[key] = fields[key]["default"].clone();
+                patches.entry(key).or_insert(json!({}))["value"] = values[key].clone();
+            }
+        }
+        patches.entry("reset_slice_mode").or_insert(json!({}))["value"] = json!(false);
+    }
+    patches.entry("reset_slice_mode").or_insert(json!({}))["enabled"] = json!(!preset);
+    if standard {
+        state["standard"] = json!(mode);
+        state[mode] = json!(
+            SET_A
+                .iter()
+                .filter_map(|&key| values.get(key).map(|v| (key, v)))
+                .collect::<BTreeMap<_, _>>()
+        );
+    }
+    patches.insert(
+        "slice_mode_state".into(),
+        json!({"visible":false,"value":state.to_string()}),
+    );
+    for &key in radial::FIELDS {
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(
+            radial
+                && (key != "radial_horizontal_count" || values["radial_center_support"] != false)
+        );
+    }
+    for key in curved::FIELDS.iter().copied().chain(["curved_spine"]) {
+        patches.entry(key).or_insert(json!({}))["visible"] =
+            json!(curved && (key != "curved_support_count" || values["curved_support"] != false));
+    }
+    for key in SET_A.iter().copied().chain(["set2_enabled"]) {
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(standard);
+    }
+    if !standard {
+        for key in [
+            "inspect_joint",
+            "find_assembly_order",
+            "assembly_interlock_status",
+        ] {
+            patches.entry(key).or_insert(json!({}))["visible"] = json!(false);
+        }
+    }
+}
 fn bad(reason: &str) -> PluginError {
     invalid("profile_name", reason)
 }
@@ -175,6 +309,17 @@ fn snapshot(kind: &str, p: &Value) -> ResultOf<Value> {
             };
             data = json!({"materialSnapshot":snapshot("material",p)?,"stockSnapshot":snapshot("stock",p)?,
  "mode":if p["set2_enabled"]==true{"interlocked"}else{"stacked"},"sliceSets":group(SETS),"joint":group(JOINT),"nesting":p["nesting_method"],"split":split_snapshot(p)});
+            if radial::active(p) {
+                data["mode"] = json!("radial");
+                data["sliceSets"] = group(MODEL);
+                data.as_object_mut().unwrap().remove("joint");
+                data["radial"] = group(radial::FIELDS);
+            } else if curved::active(p) {
+                data["mode"] = json!("curved");
+                data["sliceSets"] = group(MODEL);
+                data.as_object_mut().unwrap().remove("joint");
+                data["curved"] = group(curved::FIELDS);
+            }
         }
         _ => return Err(bad("Unknown record type.")),
     }
@@ -214,23 +359,51 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
             unpack("material", &d["materialSnapshot"], patch)?;
             unpack("stock", &d["stockSnapshot"], patch)?;
             unpack_split(&d["split"], patch)?;
-            for (key, keys) in [("sliceSets", SETS), ("joint", JOINT)] {
-                if d[key].as_object().map(|o| o.len()) != Some(keys.len()) {
+            let radial_mode = d["mode"] == "radial";
+            let curved_mode = d["mode"] == "curved";
+            let groups = if radial_mode {
+                [("sliceSets", MODEL), ("radial", radial::FIELDS)]
+            } else if curved_mode {
+                [("sliceSets", MODEL), ("curved", curved::FIELDS)]
+            } else {
+                [("sliceSets", SETS), ("joint", JOINT)]
+            };
+            for (key, keys) in groups {
+                if !d[key]
+                    .as_object()
+                    .is_some_and(|group| group.keys().all(|field| keys.contains(&field.as_str())))
+                {
                     return Err(bad("Incomplete or unexpected preset fields."));
                 }
                 for &field in keys {
-                    patch[field] = d[key][field].clone();
+                    patch[field] = match (key, field, d[key].get(field)) {
+                        (_, _, Some(value)) => value.clone(),
+                        ("radial", "radial_center_support", None) => json!(true),
+                        ("radial", "radial_horizontal_count", None) => json!(1),
+                        ("curved", "curved_support", None) => json!(true),
+                        ("curved", "curved_support_count", None) => json!(1),
+                        _ => return Err(bad("Incomplete or unexpected preset fields.")),
+                    };
                 }
             }
-            if d["mode"]
-                != if patch["set2_enabled"] == true {
-                    "interlocked"
-                } else {
-                    "stacked"
-                }
+            if !radial_mode
+                && !curved_mode
+                && d["mode"]
+                    != if patch["set2_enabled"] == true {
+                        "interlocked"
+                    } else {
+                        "stacked"
+                    }
             {
                 return Err(bad("Preset mode and slice sets disagree."));
             }
+            patch["slice_mode"] = json!(if radial_mode {
+                "Radial"
+            } else if curved_mode {
+                "Curved"
+            } else {
+                "Stacked / Interlocked"
+            });
             patch["nesting_method"] = d["nesting"].clone();
         }
         _ => return Err(bad("Unknown profile type.")),
@@ -282,6 +455,11 @@ fn validate(kind: &str, d: &Value) -> ResultOf<Value> {
         }
     }
     if kind == "preset" {
+        if radial::active(&patch) {
+            radial::Config::new(&patch, material_thickness(&patch)?)?;
+        } else if curved::active(&patch) {
+            curved::Config::new(&patch)?;
+        }
         if patch["connect_slices"] == true
             && patch["set2_enabled"] != true
             && compensated_width(
@@ -897,6 +1075,100 @@ pub(super) fn execute(input: &Value) -> ResultOf<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curved_preset_round_trip_preserves_settings_without_document_references() {
+        let mut p = defaults(&schema());
+        p["slice_mode"] = json!("Curved");
+        p["curved_count"] = json!(3);
+        p["curved_reference"] = json!("World Y");
+        p["curved_roll_deg"] = json!(12);
+        p["curved_spine"] = json!([{"type":"external_sketch_curve","sketch":4,"id":"spine"}]);
+        let payload = snapshot("preset", &p).unwrap();
+        let record = json!({"kind":"preset","name":"Curved fixture","version":4,"payload":payload});
+        let decoded = decode(&serde_json::to_vec(&record).unwrap(), "preset").unwrap();
+        let patch = validate("preset", &decoded["payload"]).unwrap();
+        for key in [
+            "slice_mode",
+            "curved_count",
+            "curved_reference",
+            "curved_roll_deg",
+        ] {
+            assert_eq!(patch[key], p[key]);
+        }
+        assert!(patch.get("curved_spine").is_none());
+        assert!(patch.get("radial_count").is_none());
+    }
+
+    #[test]
+    fn radial_preset_leaves_the_standard_mode_settings_in_place() {
+        let mut p = defaults(&schema());
+        p["slice_mode"] = json!("Radial");
+        p["radial_axis_x_mm"] = json!(10);
+        p["radial_exclusions"] = json!("8");
+        p["set2_enabled"] = json!(true);
+        p["slice_count"] = json!(7);
+        let data = snapshot("preset", &p).unwrap();
+        let values = validate("preset", &data).unwrap();
+        assert_eq!(values["slice_mode"], "Radial");
+        assert_eq!(values["radial_axis_x_mm"], 10);
+        assert_eq!(values["radial_center_support"], true);
+        assert_eq!(values["radial_horizontal_count"], 1);
+        assert!(values.get("slice_count").is_none());
+        assert!(values.get("set2_enabled").is_none());
+        let mut legacy = data.clone();
+        legacy["radial"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radial_center_support");
+        legacy["radial"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radial_horizontal_count");
+        assert_eq!(
+            validate("preset", &legacy).unwrap()["radial_center_support"],
+            true
+        );
+        assert_eq!(
+            validate("preset", &legacy).unwrap()["radial_horizontal_count"],
+            1
+        );
+        let mut invalid = data;
+        invalid["radial"]["radial_exclusions"] = json!("9");
+        assert!(validate("preset", &invalid).is_err());
+    }
+
+    #[test]
+    fn radial_active_reset_preserves_shared_and_standard_values() {
+        let mut p = defaults(&schema());
+        p["slice_count"] = json!(7);
+        p["material_thickness_mm"] = json!(4);
+        p["sheet_sizing"] = json!("Fixed");
+        p["sheet_width_mm"] = json!(180);
+        p["slice_mode"] = json!("Radial");
+        p["radial_count"] = json!(12);
+        p["reset_slice_mode"] = json!(true);
+        let mut patches = serde_json::Map::new();
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["radial_count"], 8);
+        assert_eq!(p["slice_count"], 7);
+        assert_eq!(p["material_thickness_mm"], 4);
+        assert_eq!(p["sheet_width_mm"], 180);
+        assert_eq!(patches["slice_count"]["visible"], false);
+        p["slice_mode"] = json!("Stacked / Interlocked");
+        p["reset_slice_mode"] = json!(false);
+        slice_mode_dialog(&mut p, &mut patches);
+        p["slice_mode_state"] = patches["slice_mode_state"]["value"].clone();
+        p["set2_enabled"] = json!(true);
+        slice_mode_dialog(&mut p, &mut patches);
+        p["slice_count"] = json!(19);
+        slice_mode_dialog(&mut p, &mut patches);
+        p["slice_mode_state"] = patches["slice_mode_state"]["value"].clone();
+        p["set2_enabled"] = json!(false);
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["slice_count"], 7);
+        assert_eq!(patches["slice_count"]["visible"], true);
+    }
     #[test]
     fn v4_restart_and_transfer() {
         let mut p = defaults(&schema());
@@ -1027,7 +1299,8 @@ mod tests {
     fn manufacturing_controls_and_sections() {
         let fields = schema();
         assert_eq!(fields["laser_cut"]["default"], true);
-        assert_eq!(fields["distribution"]["x-solidcraft-section"], "The Slabs");
+        assert_eq!(fields["slice_mode"]["x-solidcraft-section"], "The Slabs");
+        assert_eq!(fields["slice_mode"]["default"], "Stacked / Interlocked");
         assert_eq!(
             fields["repair_limit_mm"]["x-solidcraft-section-open"],
             false

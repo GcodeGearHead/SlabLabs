@@ -1,0 +1,6 @@
+{
+  "entry": "stack",
+  "design": "miss-8.sc",
+  "params": {"body":"Miss-8","slice_mode":"Radial","radial_axis_x_mm":10,"export_combined":true},
+  "expect": {"error":"invalid_input","message":"R-8 at 315.00°"}
+}
