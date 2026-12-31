@@ -181,6 +181,7 @@ pub(super) fn create_support_slice(
         sketches,
         features,
         loops.as_deref(),
+        false,
     )?
     .ok_or_else(|| {
         invalid(
@@ -478,6 +479,7 @@ pub(super) fn create_sections(
                 sketches,
                 features,
                 Some(&loops),
+                false,
             )?
             .ok_or_else(|| invalid("section", format!("R-{i} could not produce a closed rib.")))?;
             if islands.len() != body_names.len()

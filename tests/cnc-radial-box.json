@@ -1,0 +1,8 @@
+{
+  "entry":"stack","design":"box_reference.sc",
+  "params":{"manufacturing_method":"CNC","cnc_bit_diameter_mm":2,"slice_mode":"Radial",
+    "radial_axis_x_mm":0,"radial_axis_y_mm":0,"radial_count":4,"export_combined":true,"export_pdf":true},
+  "expect":{"reply":{"result":{"cnc":{"bit_diameter_mm":2,"dogbone_reliefs":16},
+    "part_labels":["R-1","R-2","R-3","R-4","C-1"],"insertion":{"clear":true,"steps":5},
+    "files":["slice-all-sheets.dxf","slice-all-sheets.pdf"]}}}
+}

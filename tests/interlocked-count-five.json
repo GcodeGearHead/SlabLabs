@@ -1,0 +1,8 @@
+{
+  "entry":"stack","design":"box_reference.sc",
+  "params":{"distribution":"count","slice_count":5,"set2_enabled":true,"set2_distribution":"count",
+    "set2_slice_count":5,"export_combined":true,"export_pdf":true},
+  "expect":{"reply":{"result":{"planned_slices":[5,5],
+    "interlocking":{"joints":25,"rejected_joints":0,"has_errors":false},
+    "files":["slice-all-sheets.dxf","slice-all-sheets.pdf"]}}}
+}

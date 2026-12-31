@@ -1,0 +1,5 @@
+{
+  "entry":"stack","design":"box_reference.sc",
+  "params":{"manufacturing_method":"CNC","slice_mode":"Radial","radial_count":4,"export_combined":true},
+  "expect":{"error":"invalid_input","message":"Enter a CNC bit diameter greater than zero under Manufacturing."}
+}

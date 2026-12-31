@@ -57,6 +57,43 @@ impl JointGeometry {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct CountClearance {
+    pub edge: f64,
+    pub pitch: f64,
+}
+
+pub(super) fn count_clearance(
+    params: &Value,
+    distribution: &str,
+    thickness: f64,
+) -> Result<CountClearance, PluginError> {
+    let standard = CountClearance {
+        edge: thickness / 2.,
+        pitch: thickness,
+    };
+    if params[distribution] != "count" || params["set2_enabled"] != true {
+        return Ok(standard);
+    }
+    let a = slice_direction(params)?;
+    let b = slice_direction_2(params)?;
+    let line = cross(a, b);
+    let sin = dot(line, line).sqrt();
+    if parallel_normals(sin) {
+        return Ok(standard);
+    }
+    let width =
+        projected_span(thickness, dot(a, b).abs(), sin) + number(params, "fit_tolerance_mm", 0.)?;
+    let wall = material_wall_minimum(params, thickness)?;
+    let relief = CncTool::from_params(params)?.map_or(0., CncTool::relief_reach);
+    Ok(CountClearance {
+        edge: standard
+            .edge
+            .max(sin * (width / 2. + wall + relief) + LINEAR_MM),
+        pitch: thickness.max(sin * (width + wall + 2. * relief) + LINEAR_MM),
+    })
+}
+
 struct Island {
     edges: Vec<BoundarySegment>,
     targets: Vec<String>,
@@ -225,6 +262,155 @@ struct Slot {
     retained: [f64; 2],
     points: [[f64; 2]; 4],
     targets: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CncTool {
+    diameter: f64,
+    dogbones: bool,
+}
+
+impl CncTool {
+    pub(super) fn relief_reach(self) -> f64 {
+        if self.dogbones {
+            self.radius() - self.corner_offset()
+        } else {
+            0.
+        }
+    }
+
+    pub fn from_params(p: &Value) -> Result<Option<Self>, PluginError> {
+        if !profiles::cnc_active(p) {
+            return Ok(None);
+        }
+        let diameter = number(p, "cnc_bit_diameter_mm", 0.)?;
+        if diameter <= 0. {
+            return Err(invalid(
+                "cnc_bit_diameter_mm",
+                "Enter a CNC bit diameter greater than zero under Manufacturing.",
+            ));
+        }
+        Ok(Some(Self {
+            diameter,
+            dogbones: p["cnc_dogbones"] != false,
+        }))
+    }
+
+    pub fn check_width(self, id: &str, width: f64) -> Result<(), PluginError> {
+        if width + LINEAR_MM < self.diameter {
+            return Err(invalid(
+                "cnc_bit_diameter_mm",
+                format!(
+                    "{id}: slot is {width:.3} mm wide, narrower than the {:.3} mm CNC bit. Choose a smaller bit or adjust the joint.",
+                    self.diameter
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn summary(self, joints: usize) -> Value {
+        json!({"bit_diameter_mm":self.diameter,"dogbone_reliefs":if self.dogbones {4*joints} else {0}})
+    }
+
+    fn radius(self) -> f64 {
+        // A little clearance lets CAM offset the finished relief around the bit.
+        self.diameter / 2. + 0.02
+    }
+
+    fn corner_offset(self) -> f64 {
+        self.diameter * std::f64::consts::FRAC_1_SQRT_2 / 2.
+    }
+
+    fn centers(self, points: [[f64; 2]; 4]) -> [[f64; 2]; 2] {
+        let toward = |a: [f64; 2], b: [f64; 2]| {
+            let length = distance2(a, b).sqrt();
+            std::array::from_fn::<_, 2, _>(|i| (b[i] - a[i]) / length)
+        };
+        [[1, 0, 2], [2, 3, 1]].map(|[root, mouth, opposite]| {
+            let along = toward(points[root], points[mouth]);
+            let across = toward(points[root], points[opposite]);
+            let offset = self.corner_offset();
+            std::array::from_fn(|i| points[root][i] + offset * (along[i] + across[i]))
+        })
+    }
+
+    fn validate_slots<'a>(
+        self,
+        slice: &SliceBody,
+        slots: impl IntoIterator<Item = (String, &'a Slot)>,
+        wall: f64,
+    ) -> Result<(), PluginError> {
+        let mut walls = BTreeMap::<usize, Vec<BoundarySegment>>::new();
+        let mut prior = Vec::<(usize, String, [[f64; 2]; 2], [BoundarySegment; 4])>::new();
+        let minimum = self.radius() + wall;
+        let is_inside = |point: [f64; 2], edges: &[BoundarySegment]| {
+            material_intervals(edges, point[1])
+                .iter()
+                .any(|[lo, hi]| *lo < point[0] && point[0] < *hi)
+        };
+        let is_close = |point, edges: &[BoundarySegment]| {
+            edges
+                .iter()
+                .any(|edge| point_segment_distance2(point, edge) < minimum.powi(2))
+        };
+        for (id, slot) in slots {
+            self.check_width(&id, slot.cut[1][1] - slot.cut[1][0])?;
+            if !self.dogbones {
+                continue;
+            }
+            if let Entry::Vacant(entry) = walls.entry(slot.island) {
+                let edges = boundary_segments_with_chord(
+                    &slice.islands[slot.island].profile.entities,
+                    Some(LINEAR_MM),
+                )?;
+                entry.insert(edges);
+            }
+            let boundary = &walls[&slot.island];
+            let centers = self.centers(slot.points);
+            if centers
+                .iter()
+                .any(|&center| !is_inside(center, boundary) || is_close(center, boundary))
+            {
+                return Err(invalid(
+                    "cnc_dogbones",
+                    format!(
+                        "{id}: dogbone relief leaves less than {wall:.3} mm of material at the slot root. Use a smaller bit or change the slice placement."
+                    ),
+                ));
+            }
+            let edges = std::array::from_fn(|i| BoundarySegment {
+                a: slot.points[i],
+                b: slot.points[(i + 1) % 4],
+            });
+            for (_, other, other_centers, other_edges) in prior
+                .iter()
+                .filter(|(island, _, _, _)| *island == slot.island)
+            {
+                let cuts_into = |center, outline: &[BoundarySegment]| {
+                    is_inside(center, outline) || is_close(center, outline)
+                };
+                if centers.iter().any(|&center| {
+                    cuts_into(center, other_edges)
+                        || other_centers
+                            .iter()
+                            .any(|&p| distance2(center, p) < (minimum + self.radius()).powi(2))
+                }) || other_centers
+                    .iter()
+                    .any(|&center| cuts_into(center, &edges))
+                {
+                    return Err(invalid(
+                        "cnc_dogbones",
+                        format!(
+                            "{id}: dogbone relief leaves less than {wall:.3} mm of material beside {other}. Use a smaller bit or change the slice spacing."
+                        ),
+                    ));
+                }
+            }
+            prior.push((slot.island, id, centers, edges));
+        }
+        Ok(())
+    }
 }
 
 fn slot(
@@ -715,7 +901,7 @@ pub(super) fn dialog_checks(
             thickness,
         )
         .ok()
-        .map(|(positions, _)| positions)
+        .map(|(positions, _, _)| positions)
     };
     let offsets = [
         pos(0, "distribution", "spacing_mm", "slice_count")?,
@@ -840,7 +1026,7 @@ pub(super) fn stack_hint(
         normal,
         axes: plane_axes(normal, number(params, "rotation_z_deg", 90.).ok()?),
     };
-    let (offsets, _) = slice_positions(
+    let (offsets, _, _) = slice_positions(
         params,
         min,
         max,
@@ -991,13 +1177,13 @@ pub(super) fn mesh_check_slice(
     Some(slice)
 }
 
-fn cut_slot_rectangle(
+fn cut_slot_rectangles(
     name: &str,
     family: Family,
     origin: [f64; 3],
     thickness: f64,
     targets: &[String],
-    points: [[f64; 2]; 4],
+    rectangles: impl IntoIterator<Item = [[f64; 2]; 4]>,
     sketches: &mut Vec<String>,
     features: &mut Vec<String>,
 ) -> Result<Value, PluginError> {
@@ -1008,10 +1194,12 @@ fn cut_slot_rectangle(
         "y_dir":family.axes.1},"name":sketch}),
     )?;
     let cut = (|| {
-        run_json(
-            "sketch.line",
-            json!({"points":points,"closed":true,"infer":false}),
-        )?;
+        for points in rectangles {
+            run_json(
+                "sketch.line",
+                json!({"points":points,"closed":true,"infer":false}),
+            )?;
+        }
         run_json(
             "solid.extrude",
             json!({"sketch":sketch,"profiles":"all","distance":thickness + 2.0,
@@ -1024,9 +1212,102 @@ fn cut_slot_rectangle(
     Ok(cut)
 }
 
+fn cut_planned_slot(
+    name: &str,
+    family: Family,
+    origin: [f64; 3],
+    thickness: f64,
+    slot: &Slot,
+    cnc: Option<CncTool>,
+    sketches: &mut Vec<String>,
+    features: &mut Vec<String>,
+) -> Result<Value, PluginError> {
+    let cut = cut_slot_rectangles(
+        name,
+        family,
+        origin,
+        thickness,
+        &slot.targets,
+        [slot.points],
+        sketches,
+        features,
+    )?;
+    if let Some(tool) = cnc.filter(|tool| tool.dogbones) {
+        for body in &slot.targets {
+            check_perpendicular_cut(&cut, body, name, "cnc_dogbones")?;
+        }
+        for (i, center) in tool.centers(slot.points).into_iter().enumerate() {
+            let name = format!("{name} Dogbone {}", i + 1);
+            let sketch = format!("{name} Profile");
+            run_json(
+                "sketch.create",
+                json!({"plane":{"origin":origin,"x_dir":family.axes.0,"y_dir":family.axes.1},"name":sketch}),
+            )?;
+            let relief = (|| {
+                run_json(
+                    "sketch.circle.center",
+                    json!({"sketch":sketch,"center":center,"diameter":tool.radius()*2.}),
+                )?;
+                run_json(
+                    "solid.extrude",
+                    json!({"sketch":sketch,"profiles":"all","distance":thickness+2.,
+                        "direction":"symmetric","operation":"cut","targets":slot.targets,"name":name}),
+                )
+            })().inspect_err(|_| cancel_sketch())?;
+            for body in &slot.targets {
+                check_perpendicular_cut(&relief, body, &name, "cnc_dogbones")?;
+            }
+            sketches.push(sketch);
+            features.push(name);
+        }
+    }
+    Ok(cut)
+}
+
 pub(super) enum PerpendicularPlates<'a> {
     Radial(&'a radial::Config),
     Spline(&'a [curved::Station], Family),
+}
+
+fn preview_slot_batch<'a>(
+    label: &str,
+    field: &str,
+    slice: &SliceBody,
+    frame: Family,
+    thickness: f64,
+    slots: impl IntoIterator<Item = &'a Slot>,
+    sketches: &mut Vec<String>,
+    features: &mut Vec<String>,
+) -> Result<bool, PluginError> {
+    let slots: Vec<_> = slots.into_iter().collect();
+    let [body] = slice.body_names.as_slice() else {
+        return Ok(false);
+    };
+    if slots.len() < 2
+        || slots.iter().any(|slot| slot.targets != slice.body_names)
+        || slots.iter().enumerate().any(|(i, slot)| {
+            slots[..i]
+                .iter()
+                .any(|other| slots_overlap(&slot.points, &other.points, 2. * LINEAR_MM))
+        })
+    {
+        return Ok(false);
+    }
+    // Independent through-cuts on one body use the same plane and depth.
+    let name = regeneration::label(format!("{label} Preview Slots"));
+    let origin = frame.normal.map(|x| x * slice.plane_offset_mm);
+    let outcome = cut_slot_rectangles(
+        &name,
+        frame,
+        origin,
+        thickness,
+        &slice.body_names,
+        slots.iter().map(|slot| slot.points),
+        sketches,
+        features,
+    )?;
+    check_perpendicular_cut(&outcome, body, label, field)?;
+    Ok(true)
 }
 
 pub(super) fn cut_perpendicular_slots(
@@ -1037,6 +1318,8 @@ pub(super) fn cut_perpendicular_slots(
     kerf: f64,
     fit: f64,
     wall_minimum: f64,
+    cnc: Option<CncTool>,
+    preview: bool,
     sketches: &mut Vec<String>,
     features: &mut Vec<String>,
 ) -> Result<Vec<assembly::Connection>, PluginError> {
@@ -1100,6 +1383,9 @@ pub(super) fn cut_perpendicular_slots(
                 Some(LINEAR_MM),
             )?;
             let joint = format!("{id} / C-{}", plate.slice_number);
+            if let Some(tool) = cnc {
+                tool.check_width(&joint, width)?;
+            }
             let pair = plan_perpendicular_pair(
                 &joint,
                 field,
@@ -1137,40 +1423,91 @@ pub(super) fn cut_perpendicular_slots(
         plans.push((frame, line, pairs));
     }
 
+    if let Some(tool) = cnc.filter(|tool| tool.dogbones) {
+        let label = |rib: &SliceBody, plate: &SliceBody| {
+            format!(
+                "{label_prefix}-{} / C-{}",
+                rib.slice_number, plate.slice_number
+            )
+        };
+        for (rib, (_, _, pairs)) in ribs.iter().zip(&plans) {
+            tool.validate_slots(
+                rib,
+                horizontal
+                    .iter()
+                    .zip(pairs)
+                    .map(|(plate, pair)| (label(rib, plate), &pair[0])),
+                wall_minimum,
+            )?;
+        }
+        for (i, plate) in horizontal.iter().enumerate() {
+            tool.validate_slots(
+                plate,
+                ribs.iter()
+                    .zip(&plans)
+                    .map(|(rib, (_, _, pairs))| (label(rib, plate), &pairs[i][1])),
+                wall_minimum,
+            )?;
+        }
+    }
+
+    let batch = preview && cnc.is_none_or(|tool| !tool.dogbones);
+    let mut batched_plates = vec![false; horizontal.len()];
+    if batch {
+        for (index, plate) in horizontal.iter().enumerate() {
+            batched_plates[index] = preview_slot_batch(
+                &format!("{name_prefix} C-{}", plate.slice_number),
+                field,
+                plate,
+                support_frame,
+                thickness,
+                plans.iter().map(|(_, _, pairs)| &pairs[index][1]),
+                sketches,
+                features,
+            )?;
+        }
+    }
     let mut connections = Vec::new();
     for (rib, (frame, line, pairs)) in ribs.iter_mut().zip(plans) {
         let label = format!("{label_prefix}-{}", rib.slice_number);
         let origin = frame.normal.map(|x| x * rib.plane_offset_mm);
         let body = rib.body_names[0].clone();
-        for (plate, [rib_cut, plate_cut]) in horizontal.iter_mut().zip(pairs) {
+        let batched_rib = batch
+            && preview_slot_batch(
+                &format!("{name_prefix} {label}"),
+                field,
+                rib,
+                frame,
+                thickness,
+                pairs.iter().map(|pair| &pair[0]),
+                sketches,
+                features,
+            )?;
+        for (index, (plate, [rib_cut, plate_cut])) in horizontal.iter().zip(pairs).enumerate() {
             let plate_id = format!("C-{}", plate.slice_number);
             let joint = format!("{label} / {plate_id}");
-            let name = regeneration::label(format!("{name_prefix} slot {joint}"));
-            let outcome = cut_slot_rectangle(
-                &name,
-                frame,
-                origin,
-                thickness,
-                &rib.body_names,
-                rib_cut.points,
-                sketches,
-                features,
-            )?;
-            check_perpendicular_cut(&outcome, &body, &joint, field)?;
-            let plate_name =
-                regeneration::label(format!("{name_prefix} slot {plate_id} / {label}"));
-            let plate_origin = support_frame.normal.map(|x| x * plate.plane_offset_mm);
-            let outcome = cut_slot_rectangle(
-                &plate_name,
-                support_frame,
-                plate_origin,
-                thickness,
-                &plate.body_names,
-                plate_cut.points,
-                sketches,
-                features,
-            )?;
-            check_perpendicular_cut(&outcome, &plate.body_names[0], &joint, field)?;
+            if !batched_rib {
+                let name = regeneration::label(format!("{name_prefix} slot {joint}"));
+                let outcome = cut_planned_slot(
+                    &name, frame, origin, thickness, &rib_cut, cnc, sketches, features,
+                )?;
+                check_perpendicular_cut(&outcome, &body, &joint, field)?;
+            }
+            if !batched_plates[index] {
+                let name = regeneration::label(format!("{name_prefix} slot {plate_id} / {label}"));
+                let plate_origin = support_frame.normal.map(|x| x * plate.plane_offset_mm);
+                let outcome = cut_planned_slot(
+                    &name,
+                    support_frame,
+                    plate_origin,
+                    thickness,
+                    &plate_cut,
+                    cnc,
+                    sketches,
+                    features,
+                )?;
+                check_perpendicular_cut(&outcome, &plate.body_names[0], &joint, field)?;
+            }
             let root =
                 |points: [[f64; 2]; 4]| std::array::from_fn(|i| (points[1][i] + points[2][i]) / 2.);
             connections.push((
@@ -1358,6 +1695,7 @@ pub(super) fn cut_slots(
     thickness: f64,
     wall_minimum: f64,
     capture_layout: bool,
+    cnc: Option<CncTool>,
     sketches: &mut Vec<String>,
     features: &mut Vec<String>,
 ) -> Result<Report, PluginError> {
@@ -1404,6 +1742,13 @@ pub(super) fn cut_slots(
         for (slice, slots) in slices.iter_mut().zip(slots) {
             let touched = !slots.is_empty();
             let origin = family.normal.map(|axis| axis * slice.plane_offset_mm);
+            if let Some(tool) = cnc {
+                tool.validate_slots(
+                    slice,
+                    slots.iter().map(|slot| (ids[slot.joint].clone(), slot)),
+                    wall_minimum,
+                )?;
+            }
             for (index, slot) in slots.iter().enumerate() {
                 let id = &ids[slot.joint];
                 if slot.targets.is_empty() {
@@ -1416,15 +1761,8 @@ pub(super) fn cut_slots(
                     slice.slice_number,
                     index + 1
                 ));
-                let cut = cut_slot_rectangle(
-                    &name,
-                    family,
-                    origin,
-                    thickness,
-                    &slot.targets,
-                    slot.points,
-                    sketches,
-                    features,
+                let cut = cut_planned_slot(
+                    &name, family, origin, thickness, slot, cnc, sketches, features,
                 )?;
                 let names = |field| {
                     cut.get(field)
@@ -2294,3 +2632,4 @@ mod tests {
         assert!(!stock_stays_connected(&island, &[&notch]));
     }
 }
+use std::collections::{BTreeMap, btree_map::Entry};

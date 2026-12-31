@@ -53,7 +53,7 @@ Use SolidCraft CLI with a 5,000-call ceiling as in the
 3. Use 400 × 400 mm sheets, 5 mm margins and 1 mm spacing. Check each label
    once per format and its sheet, local position and rotation. Subtract
    420 mm per preceding combined DXF sheet. Unzip and compare each DXF
-   byte-for-byte. Inspect OUTLINE and HOLES separately from GUIDE. Check
+   byte-for-byte. Inspect OUTLINE and HOLES separately from GUIDE. In LightBurn, turn off the green GUIDE layer and verify the yellow PART_IDS layer still shows the part numbers. Check
    that each editable pair shares one plane and that Cut has no guide text.
 4. Measure the 100 mm box edge in each DXF, EPS and PDF using declared
    units or the page transform (72 points per inch). Fail outside 99.9–100.1 mm.
@@ -173,7 +173,7 @@ Both stock dimensions should appear in Fixed and disappear in Automatic.
 | Case | Fixture and settings |
 | --- | --- |
 | cat-y20, cat-y20-vector | tests/cat_model.sc, A rotations X/Y/Z = 0/20/90 |
-| cat-y20-set2 | Same Cat, A = 0/0/90 and B = 0/20/90 |
+| cat-y20-set2 | Same Cat, A = 0/0/90 and B = 0/20/90. Use the fixed pitches in the fixture JSON to reproduce the original slice positions. |
 | concave-x8 | tests/concave_reference.sc, A = 8/0/90 |
 | concave-y20 | Same concave model, A = 0/20/90 |
 | concave-contour-nesting | Same as concave-x8, with **Nesting method** set to contours |

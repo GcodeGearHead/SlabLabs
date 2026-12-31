@@ -148,6 +148,12 @@ const MODEL: &[&str] = &[
 ];
 
 pub(super) fn inactive_slice_field(key: &str, params: &Value) -> bool {
+    if matches!(key, "cnc_bit_diameter_mm" | "cnc_dogbones") {
+        return !cnc_active(params);
+    }
+    if matches!(key, "kerf_mm" | "compensation_mode") && cnc_active(params) {
+        return true;
+    }
     let standard = !radial::active(params) && !curved::active(params);
     if radial::FIELDS.contains(&key) {
         return !radial::active(params);
@@ -185,10 +191,29 @@ pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Ma
         values[key] = value.clone();
         patches.entry(key).or_insert(json!({}))["value"] = value.clone();
     };
-    if standard && !preset && state.get("standard").is_some_and(|last| last != mode) {
-        for &key in SET_A {
-            if let Some(value) = state[mode].get(key) {
-                set(key, value);
+    if standard && !preset {
+        if state.get("standard").is_some_and(|last| last != mode) {
+            if let Some(saved) = state.get(mode) {
+                for &key in SET_A {
+                    if let Some(value) = saved.get(key) {
+                        set(key, value);
+                    }
+                }
+            } else if interlocked {
+                set("slice_count", &json!(5));
+                set("set2_slice_count", &json!(5));
+            } else {
+                set("slice_count", &json!(20));
+            }
+        } else if interlocked
+            && state.get("standard").is_none()
+            && state.get("Interlocked").is_none()
+        {
+            for key in ["slice_count", "set2_slice_count"] {
+                if values.get(key).is_none_or(|value| value == 20) {
+                    patches.entry(key).or_insert(json!({}))["value"] = json!(5);
+                    values[key] = json!(5);
+                }
             }
         }
     }
@@ -207,6 +232,10 @@ pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Ma
             for key in groups.iter().flat_map(|fields| fields.iter().copied()) {
                 values[key] = fields[key]["default"].clone();
                 patches.entry(key).or_insert(json!({}))["value"] = values[key].clone();
+            }
+            if standard && interlocked {
+                values["slice_count"] = json!(5);
+                patches.entry("slice_count").or_insert(json!({}))["value"] = json!(5);
             }
         }
         patches.entry("reset_slice_mode").or_insert(json!({}))["value"] = json!(false);
@@ -235,9 +264,13 @@ pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Ma
         patches.entry(key).or_insert(json!({}))["visible"] =
             json!(curved && (key != "curved_support_count" || values["curved_support"] != false));
     }
-    for key in SET_A.iter().copied().chain(["set2_enabled"]) {
+    for &key in SET_A {
         patches.entry(key).or_insert(json!({}))["visible"] = json!(standard);
     }
+    let dowels = standard && !interlocked && values["connect_slices"] == true;
+    patches.entry("set2_enabled").or_insert(json!({}))["visible"] = json!(standard && !dowels);
+    patches.entry("connect_slices").or_insert(json!({}))["visible"] =
+        json!(standard && !interlocked);
     if !standard {
         for key in [
             "inspect_joint",
@@ -778,6 +811,7 @@ fn library_fields(
             continue;
         }
         let show = match field.as_str() {
+            "kerf_mm" | "compensation_mode" => !cnc_active(values),
             "minimum_wall_mm" | "minimum_piece_mm" | "minimum_feature_mm" => {
                 v.as_f64().unwrap_or_default() > 0.
             }
@@ -791,35 +825,44 @@ fn library_fields(
     }
     Ok(())
 }
-const CNC_NOTICE: &str =
-    "CNC is not available yet. Check Laser-Cut to restore the settings and run SlabLabs.";
-
-fn manufacturing_fields(values: &Value, patches: &mut serde_json::Map<String, Value>) -> bool {
-    if values["laser_cut"] == false {
-        for key in schema().as_object().unwrap().keys() {
-            patches.insert(key.clone(), json!({"visible":false}));
-        }
-        patches.insert(
-            "laser_cut".into(),
-            json!({"visible":true,"hint":CNC_NOTICE}),
-        );
-        return true;
+pub(super) fn cnc_active(values: &Value) -> bool {
+    match values["manufacturing_method"].as_str() {
+        Some("CNC") => true,
+        Some("Laser-Cut") => false,
+        _ => values["laser_cut"] == false,
     }
-    patches.insert(
-        "laser_cut".into(),
-        json!({"hint":"Uncheck for CNC (planned)."}),
-    );
+}
+
+fn manufacturing_fields(values: &Value, patches: &mut serde_json::Map<String, Value>) {
+    let cnc = cnc_active(values);
+    patches.insert("laser_cut".into(), json!({"visible":false}));
+    if !matches!(
+        values["manufacturing_method"].as_str(),
+        Some("Laser-Cut" | "CNC")
+    ) {
+        patches.insert(
+            "manufacturing_method".into(),
+            json!({"value":if cnc {"CNC"} else {"Laser-Cut"}}),
+        );
+    }
+    for key in ["cnc_bit_diameter_mm", "cnc_dogbones"] {
+        patches.insert(key.into(), json!({"visible":cnc}));
+    }
+    for key in ["kerf_mm", "compensation_mode"] {
+        patches.insert(key.into(), json!({"visible":!cnc}));
+    }
+    if cnc && values["cnc_bit_diameter_mm"].as_f64().unwrap_or(0.) <= 0. {
+        patches.entry("cnc_bit_diameter_mm").or_insert(json!({}))["hint"] =
+            json!("Enter your CNC bit diameter to preview or run.");
+    }
     patches.insert(
         "export_individual".into(),
         json!({"visible":false,"value":false}),
     );
-    false
 }
 
 pub(super) fn dialog(values: &mut Value, patches: &mut serde_json::Map<String, Value>) -> bool {
-    if manufacturing_fields(values, patches) {
-        return true;
-    }
+    manufacturing_fields(values, patches);
     let action = text(values, "profile_action").to_string();
     let saving = matches!(action.as_str(), "Save" | "Save and slice");
     let target = matches!(
@@ -910,9 +953,6 @@ pub(super) fn dialog(values: &mut Value, patches: &mut serde_json::Map<String, V
     )
 }
 pub(super) fn execute(input: &Value) -> ResultOf<String> {
-    if input["laser_cut"] == false {
-        return Err(invalid("laser_cut", CNC_NOTICE));
-    }
     if input["output_action"] == "Cancel"
         && matches!(
             text(input, "profile_action"),
@@ -1296,9 +1336,58 @@ mod tests {
     }
 
     #[test]
+    fn slice_join_controls_are_exclusive_and_visible_only_in_standard_mode() {
+        for (mut values, expected) in [
+            (json!({}), [true, true]),
+            (json!({"connect_slices":true}), [false, true]),
+            (json!({"set2_enabled":true}), [true, false]),
+            (
+                json!({"slice_mode":"Radial","connect_slices":true}),
+                [false, false],
+            ),
+            (
+                json!({"slice_mode":"Curved","set2_enabled":true}),
+                [false, false],
+            ),
+        ] {
+            let mut patches = serde_json::Map::new();
+            slice_mode_dialog(&mut values, &mut patches);
+            assert_eq!(patches["set2_enabled"]["visible"], expected[0]);
+            assert_eq!(patches["connect_slices"]["visible"], expected[1]);
+        }
+    }
+
+    #[test]
+    fn interlocked_count_defaults_and_restores_mode_settings() {
+        let run = |values: &mut Value| {
+            let mut patches = serde_json::Map::new();
+            slice_mode_dialog(values, &mut patches);
+            values["slice_mode_state"] = patches["slice_mode_state"]["value"].clone();
+        };
+        let mut values = json!({"slice_count":20,"set2_slice_count":5});
+        run(&mut values);
+        assert_eq!(values["slice_count"], 20);
+        values["set2_enabled"] = json!(true);
+        run(&mut values);
+        assert_eq!(values["slice_count"], 5);
+        assert_eq!(values["set2_slice_count"], 5);
+        values["slice_count"] = json!(7);
+        run(&mut values);
+        values["set2_enabled"] = json!(false);
+        run(&mut values);
+        assert_eq!(values["slice_count"], 20);
+        values["set2_enabled"] = json!(true);
+        run(&mut values);
+        assert_eq!(values["slice_count"], 7);
+    }
+
+    #[test]
     fn manufacturing_controls_and_sections() {
         let fields = schema();
-        assert_eq!(fields["laser_cut"]["default"], true);
+        assert_eq!(
+            fields["manufacturing_method"]["enum"],
+            json!(["Laser-Cut", "CNC"])
+        );
         assert_eq!(fields["slice_mode"]["x-solidcraft-section"], "The Slabs");
         assert_eq!(fields["slice_mode"]["default"], "Stacked / Interlocked");
         assert_eq!(
@@ -1307,7 +1396,11 @@ mod tests {
         );
         for values in [json!({}), json!({"laser_cut":true})] {
             let mut patches = serde_json::Map::new();
-            assert!(!manufacturing_fields(&values, &mut patches));
+            manufacturing_fields(&values, &mut patches);
+            assert_eq!(patches["manufacturing_method"]["value"], "Laser-Cut");
+            assert_eq!(patches["laser_cut"]["visible"], false);
+            assert_eq!(patches["cnc_bit_diameter_mm"]["visible"], false);
+            assert_eq!(patches["cnc_dogbones"]["visible"], false);
             assert_eq!(
                 patches["export_individual"],
                 json!({"visible":false,"value":false})
@@ -1316,12 +1409,18 @@ mod tests {
                 assert!(patches.get(field).is_none());
             }
         }
-        let cnc = json!({"laser_cut":false,"export_combined":true,"profile_action":"Save"});
+        let cnc = json!({"manufacturing_method":"CNC","laser_cut":true});
         let mut patches = serde_json::Map::new();
-        assert!(manufacturing_fields(&cnc, &mut patches));
-        assert_eq!(patches["laser_cut"]["visible"], true);
-        assert_eq!(patches["export_combined"]["visible"], false);
-        assert!(execute(&cnc).is_err());
+        manufacturing_fields(&cnc, &mut patches);
+        assert_eq!(patches["cnc_bit_diameter_mm"]["visible"], true);
+        assert_eq!(patches["cnc_dogbones"]["visible"], true);
+        assert_eq!(patches["kerf_mm"]["visible"], false);
+        assert_eq!(patches["compensation_mode"]["visible"], false);
+        assert!(patches.get("export_combined").is_none());
+        assert!(cnc_active(&json!({"laser_cut":false})));
+        assert!(!cnc_active(
+            &json!({"manufacturing_method":"Laser-Cut","laser_cut":false})
+        ));
     }
 
     #[test]

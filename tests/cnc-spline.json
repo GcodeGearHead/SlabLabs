@@ -1,0 +1,8 @@
+{
+  "entry": "stack", "design": "arc-5.sc",
+  "params": {"laser_cut":false,"cnc_bit_diameter_mm":2,"slice_mode":"Curved","body":"Arc-5",
+    "curved_count":5,"curved_spine":[{"type":"external_sketch_curve","sketch":4,"id":"spine"}],
+    "export_combined":true,"export_pdf":true},
+  "expect":{"reply":{"result":{"cnc":{"bit_diameter_mm":2,"dogbone_reliefs":20},
+    "insertion":{"clear":true,"steps":6}}}}
+}

@@ -16,7 +16,7 @@ Start with the **[How To Manual](HOW_TO.md)**. It walks through the first run, [
 
 ## Project status
 
-**SlabLabs 0.6.59** adds Radial and Spline modes under **The Slabs**, plus numbered joint inspection and alternative assembly ordering. Use the latest SolidCraft release and leave **Laser-Cut** checked. CNC is planned. See the [manual](HOW_TO.md) and [release notes](RELEASE_NOTES.md).
+**SlabLabs 1.0.0** is ready for release review. It adds CNC bit checks and corner reliefs to the existing slicing modes. Use the latest SolidCraft release. See the [manual](HOW_TO.md) and [release notes](RELEASE_NOTES.md).
 
 - Choose [Fixed or Automatic sheet sizing](HOW_TO.md#choose-sheet-sizing) under **Manufacturing**. Fixed keeps the dimensions you enter. Automatic tries permitted rotations before enlarging the sheet.
 - Reuse [materials, stock and fabrication presets](Functionality.md#saved-profiles). Save a profile in SolidCraft or export a separate JSON file.
@@ -29,17 +29,17 @@ Enable **Assembly → Check insertion paths** to check straight paths without ex
 
 ## Download and install
 
-The manifest requires SolidCraft 0.55.0 or later. All 44 Rust tests and 83 SolidCraft CLI 0.68.0 cases passed with a 5,000 host-call ceiling. See [test results](tests/compensation.md).
+Use the latest SolidCraft release. When upgrading, install the new ZIP in SolidCraft even if you have already updated the repository.
 
-**Upgrading an existing installation?** Install the new ZIP in SolidCraft even if you have already updated the repository. Verify that **Manufacturing → Sheet sizing** offers **Automatic** and **Fixed**. A 400 mm minimum tooltip indicates an older build.
-
-1. Download the [SlabLabs 0.6.59 package](https://github.com/GcodeGearHead/SlabLabs/releases/download/v0.6.59/slablabs.zip).
+1. Download the [latest published SlabLabs package](https://github.com/GcodeGearHead/SlabLabs/releases/latest/download/slablabs.zip).
 2. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
 3. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and review the requested permissions. The file-command grant creates editable sheet sketches. Select separate folders for read-only `imports` and write-only `exports`. SolidCraft stores explicitly saved profiles in your user settings. Design storage tracks the most recent generated components. Replacement uses component deletion only when confirmed.
 
 ## What it does
 
 - Slice a model into a single stack with optional dowels or two interlocking sets with half-lap joints.
+- Build Radial ribs or Spline slices with optional slotted supports.
+- Choose **Laser-Cut** or **CNC**. CNC checks slot widths against the bit diameter and can add dogbones to interlocking slots. [CNC setup](HOW_TO.md#prepare-interlocking-slices-for-cnc)
 - Preview the parts, check for assembly issues, and generate the sliced model in SolidCraft.
 - Nest the parts on stock sheets and create editable cut sketches in SolidCraft. Optionally write DXF, SVG, PDF, or EPS files.
 
@@ -48,7 +48,7 @@ The manifest requires SolidCraft 0.55.0 or later. All 44 Rust tests and 83 Solid
 ## Use the plugin
 
 1. Open **SlabLabs** and choose the body in **Setup**. Adjust **Final model size** in the same section if needed.
-2. Set count or spacing under **The Slabs**. Choose dowel holes for a stack or enable a second slice direction for interlocking. Choose stock and fit settings under **Manufacturing**. If Run stops, scroll to the top of the dialog to read the error.
+2. Set count or spacing under **The Slabs**. In **Stacked / Interlocked**, choose dowel holes or a second slice direction directly below **Slice mode**. Turn off the active option to switch to the other. Choose the manufacturing method, stock and fit settings under **Manufacturing**. If Run stops, scroll to the top of the dialog to read the error.
 3. Under **Assembly**, increase **Assembly preview step** to reveal parts in order. Set it to **0** for the whole model. Select **Printable assembly guide** and check Messages. If only warnings remain, review them and tick **I acknowledge these warnings** under **Export**. Click **Run**. Open `<prefix>-assembly.html` in the exports folder to follow the [illustrated checklist](Functionality.md#printable-assembly-guide) or print it to PDF.
 4. Run hides the source body. Toggle its visibility in the Browser to restore it. If a guide step says **Stop**, review the [insertion checks](Functionality.md#insertion-path-checks). Critical errors block every file, including the guide.
 5. To edit the generated sheets, expand **Nested Sheet DXF** in the Browser. Edit a **Sheet … Cut** sketch and use **Save As DXF**. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft)

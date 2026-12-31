@@ -1,0 +1,8 @@
+{
+  "entry": "stack", "design": "box_reference.sc",
+  "params": {"laser_cut":false,"cnc_bit_diameter_mm":2,"kerf_mm":0.25,
+    "distribution":"count","slice_count":1,"set2_enabled":true,"set2_distribution":"count",
+    "set2_slice_count":1,"export_combined":true,"export_pdf":true,"validate_insertion":true},
+  "expect":{"reply":{"result":{"path_kerf_mm":0,"compensation_mode":"External",
+    "cnc":{"bit_diameter_mm":2,"dogbone_reliefs":4},"insertion":{"clear":true}}}}
+}

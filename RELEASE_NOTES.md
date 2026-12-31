@@ -1,3 +1,16 @@
+# SlabLabs 1.0.0
+
+### Changes since v0.6.59
+
+- **CNC** checks the selected bit against slot widths and can add dogbones to interlocked, Radial and Spline parts. The finished geometry is shared by preview, insertion checks and export. Cutter compensation stays in CAM.
+- **Spline** accepts native open fit-point and control-point splines, including paths joined to lines and arcs. Slotted slices leave stock at the path ends, and section export handles closed, weighted splines returned by SolidCraft.
+- **Spline** chooses the first slice's orientation automatically by default. DXF part numbers use a separate yellow layer so the green sheet guide can be turned off.
+- **Assembly preview** reports build progress, explains the wait under the step control, and does less geometry work for numbered stacked steps and Radial and Spline support slots.
+- **Interlocked count mode** sets outer slices back from the edge and reserves extra room for CNC reliefs. Single-direction jobs start at 20 slices. Two-direction jobs start at five per direction.
+- **The Slabs** puts the dowel and interlock controls directly below **Slice mode**. In **Stacked / Interlocked**, either option hides the other while active.
+
+The maintainer passed the CNC, Spline and assembly preview desktop checks. The CNC scrap cut and Radial and Spline physical dry fits are pending. Folded panels (Phase 17) is on hold.
+
 # SlabLabs 0.6.59
 
 ### Changes since v0.6.58

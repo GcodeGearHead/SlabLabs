@@ -2,6 +2,9 @@ use super::*;
 
 type Point = [f64; 3];
 const ANGLE_TOL: f64 = 0.01 * std::f64::consts::PI / 180.;
+const VERTICAL: Point = [0., 0., 1.];
+const HORIZONTAL_Y: Point = [0., 1., 0.];
+const HORIZONTAL_X: Point = [1., 0., 0.];
 pub(super) const FIELDS: &[&str] = &[
     "curved_count",
     "curved_reference",
@@ -16,7 +19,7 @@ pub(super) fn active(params: &Value) -> bool {
 
 pub(super) struct Config {
     count: usize,
-    reference: Point,
+    reference: Option<Point>,
     roll: f64,
     pub support_count: usize,
 }
@@ -39,14 +42,15 @@ impl Config {
             }
             count
         };
-        let reference = match params["curved_reference"].as_str().unwrap_or("World Z") {
-            "World X" => [1., 0., 0.],
-            "World Y" => [0., 1., 0.],
-            "World Z" => [0., 0., 1.],
+        let reference = match params["curved_reference"].as_str().unwrap_or("Automatic") {
+            "Automatic" => None,
+            "World X" => Some(HORIZONTAL_X),
+            "World Y" => Some(HORIZONTAL_Y),
+            "World Z" => Some(VERTICAL),
             _ => {
                 return Err(invalid(
                     "curved_reference",
-                    "Choose a world reference axis.",
+                    "Choose Automatic or a direction under Top of first slice.",
                 ));
             }
         };
@@ -59,6 +63,26 @@ impl Config {
             roll,
             support_count,
         })
+    }
+
+    fn first_slice_up(&self, tangent: Point) -> Result<Point, PluginError> {
+        let reference = self.reference.unwrap_or_else(|| {
+            if tangent[2].abs() < 0.99 {
+                VERTICAL
+            } else if tangent[1].abs() <= tangent[0].abs() {
+                HORIZONTAL_Y
+            } else {
+                HORIZONTAL_X
+            }
+        });
+        let up = sub(reference, mul(tangent, dot(reference, tangent)));
+        if norm(up) <= ANGLE_TOL.sin() {
+            return Err(invalid(
+                "curved_reference",
+                "The start of the path points in the chosen direction. Set Top of first slice to Automatic or pick a different direction.",
+            ));
+        }
+        Ok(normalize_unchecked(up))
     }
 
     pub fn support_positions(
@@ -144,83 +168,277 @@ enum Shape {
     Spline(Spline, Spline),
 }
 
-struct Spline {
+pub(super) struct Spline {
     degree: usize,
-    points: Vec<Point>,
+    pub(super) points: Vec<[f64; 4]>,
     knots: Vec<f64>,
 }
 
 impl Spline {
-    fn at(&self, t: f64) -> Point {
+    pub(super) fn at(&self, t: f64, left: bool) -> [f64; 4] {
         let d = self.degree;
         let span = self
             .knots
-            .partition_point(|k| *k <= t)
+            .partition_point(|k| *k < t || (!left && *k == t))
             .saturating_sub(1)
             .clamp(d, self.points.len() - 1);
-        let mut active = [[0.; 3]; 4];
+        let mut active = [[0.; 4]; 10];
         active[..=d].copy_from_slice(&self.points[span - d..=span]);
         for level in 1..=d {
             for j in (level..=d).rev() {
                 let i = span - d + j;
                 let f = (t - self.knots[i]) / (self.knots[i + d + 1 - level] - self.knots[i]);
-                active[j] = add(mul(active[j - 1], 1. - f), mul(active[j], f));
+                active[j] = std::array::from_fn(|axis| {
+                    active[j - 1][axis] * (1. - f) + active[j][axis] * f
+                });
             }
         }
         active[d]
     }
 
-    fn from_curve(curve: &Value, point: impl Fn(&Value) -> Option<Point>) -> Option<Shape> {
-        if curve["periodic"] != false || curve["control"] != true || !curve["weights"].is_null() {
+    pub(super) fn from_curve(curve: &Value, world: impl Fn([f64; 2]) -> Point) -> Option<Self> {
+        if curve["periodic"] != false {
             return None;
         }
         let degree = curve["degree"].as_u64()? as usize;
         let points = curve["points_at"]
             .as_array()?
             .iter()
-            .map(point)
-            .collect::<Option<Vec<_>>>()?;
-        let knots = curve["knots"]
-            .as_array()?
-            .iter()
-            .map(Value::as_f64)
+            .map(sketch_point)
             .collect::<Option<Vec<_>>>()?;
         let n = points.len();
-        if !(1..=3).contains(&degree)
-            || n <= degree
-            || n > 1024
-            || knots.len() != n + degree + 1
-            || knots.iter().any(|k| !k.is_finite())
-            || knots[..=degree].iter().any(|&k| k != knots[degree])
-            || knots[n..].iter().any(|&k| k != knots[n])
-            || knots[degree..=n].windows(2).any(|k| k[0] >= k[1])
+        if !(2..=1024).contains(&n) {
+            return None;
+        }
+        if curve["control"] == false
+            && degree == 3
+            && curve["knots"].is_null()
+            && curve["weights"].is_null()
+        {
+            let (points, knots) = fit_controls(&points, curve["tangent_handles"].as_array()?)?;
+            return Self::from_controls(
+                3,
+                points
+                    .into_iter()
+                    .map(|p| {
+                        let [x, y, z] = world([p[0], p[1]]);
+                        [x, y, z, 1.]
+                    })
+                    .collect(),
+                knots,
+            );
+        }
+        if curve["control"] != true || !(1..=9).contains(&degree) || n <= degree {
+            return None;
+        }
+        let knots = if curve["knots"].is_null() {
+            (0..n + degree + 1)
+                .map(|i| (i.clamp(degree, n) - degree) as f64 / (n - degree) as f64)
+                .collect()
+        } else {
+            let mut knots = curve["knots"]
+                .as_array()?
+                .iter()
+                .map(Value::as_f64)
+                .collect::<Option<Vec<_>>>()?;
+            if knots.len() != n + degree + 1
+                || knots.iter().any(|k| !k.is_finite())
+                || knots[..=degree].iter().any(|&k| k != knots[degree])
+                || knots[n..].iter().any(|&k| k != knots[n])
+                || knots.windows(2).any(|k| k[0] > k[1])
+            {
+                return None;
+            }
+            let start = knots[degree];
+            let domain = knots[n] - start;
+            if !domain.is_finite() || domain <= 0. {
+                return None;
+            }
+            for knot in &mut knots {
+                *knot = (*knot - start) / domain;
+            }
+            if knots[degree + 1] == 0. || knots[n - 1] == 1. {
+                return None;
+            }
+            knots
+        };
+        let weights = if curve["weights"].is_null() {
+            vec![1.; n]
+        } else {
+            let weights = curve["weights"]
+                .as_array()?
+                .iter()
+                .map(Value::as_f64)
+                .collect::<Option<Vec<_>>>()?;
+            if weights.len() != n || weights.iter().any(|w| !w.is_finite() || *w <= 0.) {
+                return None;
+            }
+            weights
+        };
+        let points = points
+            .into_iter()
+            .zip(weights)
+            .map(|(p, w)| {
+                let [x, y, z] = world(p);
+                [x * w, y * w, z * w, w]
+            })
+            .collect();
+        Self::from_controls(degree, points, knots)
+    }
+
+    fn from_controls(degree: usize, points: Vec<[f64; 4]>, knots: Vec<f64>) -> Option<Self> {
+        if points.iter().flatten().any(|v| !v.is_finite())
+            || knots[degree + 1..points.len()]
+                .windows(degree + 1)
+                .any(|k| k[0] == k[degree])
         {
             return None;
         }
-        let derivative = points
+        Some(Self {
+            degree,
+            points,
+            knots,
+        })
+    }
+
+    fn derivative(&self) -> Option<Self> {
+        let degree = self.degree;
+        let knots = &self.knots;
+        let derivative = self
+            .points
             .windows(2)
             .enumerate()
             .map(|(i, p)| {
-                mul(
-                    sub(p[1], p[0]),
-                    degree as f64 / (knots[i + degree + 1] - knots[i + 1]),
-                )
+                let width = knots[i + degree + 1] - knots[i + 1];
+                (width > 0.).then(|| {
+                    std::array::from_fn(|axis| (p[1][axis] - p[0][axis]) * (degree as f64 / width))
+                })
             })
-            .collect();
-        let d = Spline {
+            .collect::<Option<Vec<_>>>()?;
+        if derivative.iter().flatten().any(|v| !v.is_finite()) {
+            return None;
+        }
+        Some(Self {
             degree: degree - 1,
             points: derivative,
             knots: knots[1..knots.len() - 1].to_vec(),
-        };
-        Some(Shape::Spline(
-            Spline {
-                degree,
-                points,
-                knots,
-            },
-            d,
-        ))
+        })
     }
+
+    pub(super) fn bezier_spans(mut self) -> impl Iterator<Item = (f64, f64, Vec<[f64; 4]>)> {
+        // Repeating each interior knot up to the degree yields one Bézier control polygon per span.
+        let degree = self.degree;
+        let mut breaks = self.knots[degree + 1..self.points.len()].to_vec();
+        breaks.dedup();
+        for knot in breaks {
+            let first = self.knots.partition_point(|k| *k < knot);
+            let mut last = self.knots.partition_point(|k| *k <= knot) - 1;
+            for multiplicity in last - first + 1..degree {
+                let end = last - multiplicity;
+                self.points.insert(end + 1, self.points[end]);
+                for i in (last - degree + 1..=end).rev() {
+                    let fraction =
+                        (knot - self.knots[i]) / (self.knots[i + degree] - self.knots[i]);
+                    self.points[i] = std::array::from_fn(|axis| {
+                        self.points[i - 1][axis] * (1. - fraction) + self.points[i][axis] * fraction
+                    });
+                }
+                self.knots.insert(last + 1, knot);
+                last += 1;
+            }
+        }
+        (degree..self.points.len()).filter_map(move |i| {
+            let (lo, hi) = (self.knots[i], self.knots[i + 1]);
+            (lo < hi).then(|| (lo, hi, self.points[i - degree..=i].to_vec()))
+        })
+    }
+}
+
+pub(super) fn cartesian([x, y, z, w]: [f64; 4]) -> Point {
+    [x / w, y / w, z / w]
+}
+
+fn spline_at(spline: &Spline, derivative: &Spline, t: f64, left: bool) -> (Point, Point) {
+    let value = spline.at(t, left);
+    let slope = derivative.at(t, left);
+    let point = cartesian(value);
+    let tangent = std::array::from_fn(|i| (slope[i] - point[i] * slope[3]) / value[3]);
+    (point, tangent)
+}
+
+// SolidCraft's open fit splines use chord-length spans and natural ends.
+// When handles exist they give the actual Hermite tangents in the sketch plane.
+fn fit_controls(points: &[[f64; 2]], handles: &[Value]) -> Option<(Vec<Point>, Vec<f64>)> {
+    let points: Vec<_> = points.iter().map(|&[x, y]| [x, y, 0.]).collect();
+    let widths: Vec<_> = points.windows(2).map(|p| norm(sub(p[1], p[0]))).collect();
+    if widths.iter().any(|h| *h <= 0. || !h.is_finite()) {
+        return None;
+    }
+    let n = points.len();
+    let tangents = if handles.is_empty() {
+        let secants: Vec<_> = points
+            .windows(2)
+            .zip(&widths)
+            .map(|(p, h)| mul(sub(p[1], p[0]), 1. / h))
+            .collect();
+        // Solve the tridiagonal system for first derivatives with zero end curvature.
+        let mut upper = vec![0.5; n];
+        let mut tangents = vec![[0.; 3]; n];
+        tangents[0] = mul(secants[0], 1.5);
+        for i in 1..n - 1 {
+            let right = widths[i] / (widths[i - 1] + widths[i]);
+            let left = 1. - right;
+            let pivot = 2. - right * upper[i - 1];
+            upper[i] = left / pivot;
+            let rhs = mul(add(mul(secants[i - 1], right), mul(secants[i], left)), 3.);
+            tangents[i] = mul(sub(rhs, mul(tangents[i - 1], right)), 1. / pivot);
+        }
+        tangents[n - 1] = mul(
+            sub(mul(secants[n - 2], 3.), tangents[n - 2]),
+            1. / (2. - upper[n - 2]),
+        );
+        for i in (0..n - 1).rev() {
+            tangents[i] = sub(tangents[i], mul(tangents[i + 1], upper[i]));
+        }
+        tangents
+    } else {
+        if handles.len() != n {
+            return None;
+        }
+        handles
+            .iter()
+            .enumerate()
+            .map(|(i, handle)| {
+                let [x, y] = sketch_point(&handle["at"])?;
+                let scale = if i == 0 {
+                    3. / widths[0]
+                } else if i == n - 1 {
+                    -3. / widths[n - 2]
+                } else {
+                    6. / (widths[i - 1] + widths[i])
+                };
+                Some(mul(sub([x, y, 0.], points[i]), scale))
+            })
+            .collect::<Option<Vec<_>>>()?
+    };
+    let total: f64 = widths.iter().sum();
+    let mut breaks = vec![0.];
+    let mut controls = vec![points[0]];
+    let mut distance = 0.;
+    for (i, &width) in widths.iter().enumerate() {
+        let next = i + 1;
+        controls.extend([
+            add(points[i], mul(tangents[i], width / 3.)),
+            sub(points[next], mul(tangents[next], width / 3.)),
+            points[next],
+        ]);
+        if next < n - 1 {
+            distance += width;
+            breaks.extend([distance / total; 3]);
+        }
+    }
+    let knots = [vec![0.; 3], breaks, vec![1.; 4]].concat();
+    Some((controls, knots))
 }
 
 struct Curve {
@@ -259,9 +477,9 @@ impl Curve {
             std::array::from_fn(|i| (x[i] * u[0] + y[i] * u[1]) * scale[i])
         };
         let model_origin = std::array::from_fn(|i| pivot[i] + (origin[i] - pivot[i]) * scale[i]);
-        let world = |v: &Value| sketch_point(v).map(|p| add(model_origin, world_vector(p)));
+        let world = |p| add(model_origin, world_vector(p));
         let shape = (|| Some(match curve["type"].as_str()? {
-            "line" => Shape::Line(world(&curve["start_at"])?, world(&curve["end_at"])?),
+            "line" => Shape::Line(world(sketch_point(&curve["start_at"])?), world(sketch_point(&curve["end_at"])?)),
             "arc" => {
                 let c = sketch_point(&curve["center_at"])?;
                 let a = sketch_point(&curve["start_at"])?;
@@ -274,9 +492,16 @@ impl Curve {
                 Shape::Arc { center: add(model_origin, world_vector(c)), start: world_vector(start),
                     quarter: world_vector([-start[1],start[0]]), sweep }
             }
-            "spline" => Spline::from_curve(curve, world)?,
+            "spline" => {
+                let spline = Spline::from_curve(curve, world)?;
+                if cartesian(*spline.points.first()?) == cartesian(*spline.points.last()?) {
+                    return None;
+                }
+                let derivative = spline.derivative()?;
+                Shape::Spline(spline, derivative)
+            }
             _ => return None,
-        }))().ok_or_else(|| spine_error(format!("Curve {id} needs an open line, arc, or a clamped control spline with explicit knots.")))?;
+        }))().ok_or_else(|| spine_error(format!("Curve {id} needs a line, circular arc, or open spline with valid fit or control points.")))?;
         Ok(Self {
             id: id.into(),
             shape,
@@ -302,7 +527,7 @@ impl Curve {
                     && on_plane(add(*center, *start))
                     && on_plane(add(*center, *quarter))
             }
-            Shape::Spline(s, _) => s.points.iter().all(|&point| on_plane(point)),
+            Shape::Spline(s, _) => s.points.iter().all(|&point| on_plane(cartesian(point))),
         }
     }
 
@@ -322,12 +547,7 @@ impl Curve {
                     mul(add(mul(*start, -s), mul(*quarter, c)), *sweep),
                 )
             }
-            Shape::Spline(s, d) => {
-                let n = s.points.len();
-                let domain = s.knots[n] - s.knots[s.degree];
-                let t = s.knots[s.degree] + t * domain;
-                (s.at(t), mul(d.at(t), domain))
-            }
+            Shape::Spline(s, d) => spline_at(s, d, t, false),
         };
         (p, if self.reverse { mul(d, -1.) } else { d })
     }
@@ -357,6 +577,32 @@ impl Curve {
             .iter()
             .map(|&(x, w)| w * norm(self.at(from + half * (1. + x)).1))
             .sum::<f64>()
+    }
+
+    fn span_bounds(&self) -> Result<Vec<f64>, PluginError> {
+        let Shape::Spline(s, d) = &self.shape else {
+            return Ok(vec![0., 1.]);
+        };
+        let mut knots = s.knots[s.degree..=s.points.len()].to_vec();
+        knots.dedup();
+        for &t in &knots[1..knots.len() - 1] {
+            let left = spline_at(s, d, t, true).1;
+            let right = spline_at(s, d, t, false).1;
+            let a = norm(left);
+            let b = norm(right);
+            if a < 1e-9 || b < 1e-9 || dot(mul(left, 1. / a), mul(right, 1. / b)) < ANGLE_TOL.cos()
+            {
+                return Err(spine_error(format!(
+                    "Curve {} has a tangent break within the spline. Smooth the curve.",
+                    self.id
+                )));
+            }
+        }
+        if self.reverse {
+            knots.reverse();
+            knots.iter_mut().for_each(|t| *t = 1. - *t);
+        }
+        Ok(knots)
     }
 }
 
@@ -456,6 +702,7 @@ pub(super) fn stations(
     config: &Config,
     scale: Point,
     pivot: Point,
+    support_end_clearance: f64,
 ) -> Result<(Vec<Station>, Option<interlock::Family>), PluginError> {
     let picks = params["curved_spine"]
         .as_array()
@@ -501,32 +748,35 @@ pub(super) fn stations(
     let mut spans = Vec::new();
     let mut length = 0.;
     for (i, c) in curves.iter().enumerate() {
-        subdivide(
-            c,
-            i,
-            [0., 1.],
-            1e-5 / curves.len() as f64,
-            0,
-            &mut spans,
-            &mut length,
-        )?;
+        let bounds = c.span_bounds()?;
+        for span in bounds.windows(2) {
+            subdivide(
+                c,
+                i,
+                [span[0], span[1]],
+                1e-5 / (curves.len() * (bounds.len() - 1)) as f64,
+                0,
+                &mut spans,
+                &mut length,
+            )?;
+        }
     }
     if !precise_mm(length) || length < LINEAR_MM {
         return Err(spine_error("The spine is too short to place stations."));
     }
-
-    let mut tangent = curves[0].unit(0.)?;
-    let projected = sub(
-        config.reference,
-        mul(tangent, dot(config.reference, tangent)),
-    );
-    if norm(projected) <= ANGLE_TOL.sin() {
-        return Err(invalid(
-            "curved_reference",
-            "Choose a top direction that does not point along the spline at its start.",
+    let setback = if support.is_some() && config.count > 1 {
+        support_end_clearance
+    } else {
+        0.
+    };
+    if length - 2. * setback < LINEAR_MM {
+        return Err(spine_error(
+            "The path is too short to leave stock beside both end slots. Extend the path or use thinner material.",
         ));
     }
-    let mut up = normalize_unchecked(projected);
+
+    let mut tangent = curves[0].unit(0.)?;
+    let mut up = config.first_slice_up(tangent)?;
     let mut cursor = 0;
     let (sin, cos) = config.roll.sin_cos();
     let stations = (0..config.count)
@@ -534,7 +784,7 @@ pub(super) fn stations(
             let distance = if config.count == 1 {
                 length / 2.
             } else {
-                length * i as f64 / (config.count - 1) as f64
+                setback + (length - 2. * setback) * i as f64 / (config.count - 1) as f64
             };
             while cursor + 1 < spans.len() && spans[cursor].end < distance {
                 let span = &spans[cursor];
@@ -656,6 +906,7 @@ pub(super) fn create_sections(
                 sketches,
                 features,
                 loops.as_deref(),
+                false,
             )
             .map_err(|error| {
                 invalid(
@@ -692,6 +943,59 @@ pub(super) fn create_sections(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curved_automatic_orientation_handles_vertical_starts_and_preserves_manual_choices() {
+        let auto = Config::new(&json!({})).unwrap();
+        assert_eq!(auto.first_slice_up(VERTICAL).unwrap(), HORIZONTAL_Y);
+        assert_eq!(auto.first_slice_up(HORIZONTAL_Y).unwrap(), VERTICAL);
+        let near_vertical = normalize_unchecked([0., 0.01, 1.]);
+        assert_eq!(auto.first_slice_up(near_vertical).unwrap(), HORIZONTAL_X);
+        let manual = Config::new(&json!({"curved_reference":"World Z"})).unwrap();
+        let error = manual.first_slice_up(VERTICAL).unwrap_err();
+        assert!(plugin_error_message(&error).contains("Set Top of first slice to Automatic"));
+        let manual = Config::new(&json!({"curved_reference":"World Y"})).unwrap();
+        assert_eq!(manual.first_slice_up(VERTICAL).unwrap(), HORIZONTAL_Y);
+    }
+
+    #[test]
+    fn curved_splines_match_native_step_points_and_tangents() {
+        let fit_points = json!([[0, 0], [12, 3], [30, 16], [50, 6]]);
+        let handles = json!([
+            {"at":[4.144568440041343, 0.5188004770731964]},
+            {"at":[17.186033139537336, 10.742506569474333]},
+            {"at":[36.09657730870737, 17.30778600040918]},
+            {"at":[43.059033007664894, 11.656197787650456]}
+        ]);
+        // Positions and derivatives at 42% of the knot domain in SolidCraft's exact STEP curves.
+        let cases = [
+            (
+                json!({"control":true,"degree":4,"points_at":[[0,0],[4,2],[9,9],[17,0],[28,10],[40,9],[50,3]]}),
+                [14.87295418, 5.03436796, 0.],
+                [35.815716, -3.630048, 0.],
+            ),
+            (
+                json!({"control":false,"degree":3,"points_at":fit_points,"tangent_handles":[]}),
+                [21.565999877554685, 10.646296814255548, 0.],
+                [44.65606368675279, 40.346494253378296, 0.],
+            ),
+            (
+                json!({"control":false,"degree":3,"points_at":fit_points,"tangent_handles":handles}),
+                [21.565999877554685, 12.955326512629284, 0.],
+                [44.656063686752795, 27.072982906958625, 0.],
+            ),
+        ];
+        for (mut curve, expected_point, expected_tangent) in cases {
+            curve["periodic"] = json!(false);
+            let Some(s) = Spline::from_curve(&curve, |[x, y]| [x, y, 0.]) else {
+                panic!("could not read native spline: {curve}");
+            };
+            let d = s.derivative().unwrap();
+            let (point, tangent) = spline_at(&s, &d, 0.42, false);
+            assert!(norm(sub(point, expected_point)) < 1e-8, "{point:?}");
+            assert!(norm(sub(tangent, expected_tangent)) < 1e-8, "{tangent:?}");
+        }
+    }
 
     #[test]
     fn curved_native_arc_coordinates_map_into_world_space() {
