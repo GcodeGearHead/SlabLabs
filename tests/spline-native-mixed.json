@@ -1,0 +1,54 @@
+{
+  "entry": "stack",
+  "design": "spline-paths.sc",
+  "params": {
+    "body": "Body1",
+    "material_thickness_mm": 2,
+    "slice_mode": "Curved",
+    "curved_count": 5,
+    "create_editable_layout": false,
+    "curved_spine": [
+      {
+        "type": "external_sketch_curve",
+        "sketch": 4,
+        "id": "l1"
+      },
+      {
+        "type": "external_sketch_curve",
+        "sketch": 4,
+        "id": "s1"
+      },
+      {
+        "type": "external_sketch_curve",
+        "sketch": 4,
+        "id": "s2"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part_labels": [
+          "S-1",
+          "S-2",
+          "S-3",
+          "S-4",
+          "S-5",
+          "C-1"
+        ],
+        "assembly_steps": [
+          "C-1",
+          "S-1",
+          "S-2",
+          "S-3",
+          "S-4",
+          "S-5"
+        ],
+        "insertion": {
+          "clear": true,
+          "steps": 6
+        }
+      }
+    }
+  }
+}

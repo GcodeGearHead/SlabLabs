@@ -1,6 +1,6 @@
 # SlabLabs How To Manual
 
-For SlabLabs 0.6.59 on the latest SolidCraft release. All lengths are in millimetres. Angles are in degrees.
+For SlabLabs 1.0.0 on the latest SolidCraft release. All lengths are in millimetres. Angles are in degrees.
 
 [First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
 
@@ -9,7 +9,7 @@ For SlabLabs 0.6.59 on the latest SolidCraft release. All lengths are in millime
 1. Download [slablabs.zip](dist/slablabs.zip). Set **Preferences → Plugins → Max plugin host calls** to at least **5,000**. In SolidCraft open **Preferences → Plugins → Install plugin** and select the ZIP. Review the updated permissions. Use a dedicated read-only folder for **imports** and a separate write-only folder for **exports**. SlabLabs also uses per-user storage for profiles and design storage to identify generated components.
 2. Open a copy of the [reference box](tests/box_reference.sc). Confirm the design uses mm.
 3. On **Model**, click the **Plugins** group label to open its menu, then select **SlabLabs**. Expand the section headings to find the controls. Leave **Setup → Body name** blank for the single box. Leave **Previous output** at **Generate as new**.
-4. Under **The Slabs**, choose **count** for **Slice distribution (A)** and enter **3** for **Requested slice count (A)**. Leave the second direction off. Under **Manufacturing**, keep **Laser-Cut** checked. Leave **Fabrication preset** at **None (individual settings)**, choose **3 mm** under **Material profile** and **400 × 400 mm** under **Stock preset**.
+4. Under **The Slabs**, choose **count** for **Slice distribution (A)** and enter **3** for **Requested slice count (A)**. Leave the second direction off. Under **Manufacturing method**, choose **Laser-Cut**. Leave **Fabrication preset** at **None (individual settings)**, choose **3 mm** under **Material profile** and **400 × 400 mm** under **Stock preset**.
 5. Check **Profile management → Library action**. Choose **None (slice normally)**. Under **Export**, enable **Create editable sheet layout** and leave all file formats off.
 6. With **Preview** enabled, inspect the stack. Click **Run**. In the Browser look for **SlabLabs Output** with three slices and **Nested Sheet DXF** with the cut and guide sketches. The source remains in the design, hidden. No external files should appear.
 7. Save the SolidCraft design to keep the generated components and their ownership information. Use **Undo** to undo model changes. Closing the dialog discards its temporary preview.
@@ -139,21 +139,27 @@ If the source disappeared, restore it or enter another valid body name and gener
 
 | Goal | Control and expected change |
 |---|---|
-| Choose a manufacturing method | Leave **Manufacturing → Laser-Cut** checked for the available tools. Unchecking it shows the CNC notice. CNC cannot run yet. Check Laser-Cut again to return. |
+| Choose a manufacturing method | Choose **Laser-Cut** or **CNC** under **Manufacturing method**. In CNC, enter the **CNC bit diameter**. |
 | Set a repair limit | Expand **Advanced** to change the maximum profile repair gap. The section starts collapsed. |
 | Resize the model | **Setup → Final model size**. Uniform reveals Longest dimension. Per axis reveals X, Y and Z. Original preserves scale. |
 | Hollow a solid | Enable **Hollow model before slicing** under Setup. Pick faces and set inward wall thickness. This is separate from the material minimum wall. |
-| Change slice quantity | Under **The Slabs**, choose **count** or **spacing** for set A. Set B has its own controls when interlocking is enabled. Check the feasible maximum for the current thickness. |
+| Change slice quantity | Under **The Slabs**, choose **count** or **spacing**. A single direction starts at 20. Enabling the second direction starts at five per set. Count mode moves interlocked slices inward to leave stock beside the slot walls. The dialog shows the feasible maximum. |
 | Omit layers | Use one-based numbers such as `2,5-7` in the relevant omission field. Original part numbers remain identifiable. |
-| Align a stacked model | In **The Slabs**, enable **Connect slices with dowel holes** to reveal Dowel diameter. Inspect highlighted islands and hole placement before cutting. |
+| Align a stacked model | In **Stacked / Interlocked**, enable **Connect slices with dowel holes** below **Slice mode**. This reveals **Dowel diameter** and hides the second-direction option. Inspect highlighted islands and hole placement before cutting. |
 | Make interlocking ribs | In **The Slabs**, enable **Interlock with a second slice direction**. Set its distribution, rotations and omissions independently. Dowel controls for stacked slices disappear. Keep the directions nonparallel. |
 | Inspect assembly | Under **Assembly**, leave **Assembly preview step** at 0 for all parts. Increase it to reveal the sequence. Run still includes every retained part. |
 
 ## Make Radial or Spline slices
 
 - **Radial** spaces vertical ribs around a vertical axis. Set the axis position and rib count under **The Slabs**. One horizontal slice interlocks with the ribs by default. Change **Horizontal slice count** for more supports.
-- **Spline** places slices perpendicular to an editable sketch path. Pick the curves in order under **Spline path**. A planar path gets one centered, slotted support plate by default. Change **Support plate count** for more supports or turn off **Interlock with support plates** for a spatial path. **Top of first slice** sets the cut profile's starting orientation. **Rotate slice layout** turns the profiles on the sheet.
+- **Spline** places slices perpendicular to an editable sketch path. Under **Spline path**, pick lines, arcs, or open fit-point or control-point splines in order. Adjacent curves must meet with matching tangents. A planar path gets one centered, slotted support plate by default. Slotted slices leave clearance at the path ends for material around the slots. Change **Support plate count** for more supports or turn off **Interlock with support plates** for a spatial path. Leave **Top of first slice** on **Automatic**, or choose which way is up on the first piece. **Rotate slice layout** turns the profiles on the sheet.
 - In **Assembly**, use **Assembly preview step** to watch the support plates appear before the ribs or slices. Turn on **Printable assembly guide** for matching part and slot IDs.
+
+## Prepare interlocking slices for CNC
+
+Choose **CNC** under **Manufacturing method**, enter the actual **CNC bit diameter**, and leave **Dogbones at slot corners** on to seat square mating parts. The reliefs apply to interlocking slots in Stacked / Interlocked, Radial and Spline. A slot narrower than the bit or a relief that leaves too little material stops export and identifies the joint. Turn off dogbones to check cutter width alone.
+
+The exported contours describe the finished part. Laser kerf is hidden and treated as zero in CNC mode. Set the cutter and its offset in CAM. With **count** and dogbones enabled, SlabLabs reserves extra stock beside the rounded reliefs. For oversized-sheet subdivision use **Butt** seams or larger stock.
 
 ## Export and assemble
 

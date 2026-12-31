@@ -1,8 +1,8 @@
 # Roadmap
 
-## Available in 0.6.59
+## Available in 1.0.0
 
-The [0.6.59 package](dist/slablabs.zip) adds Radial and Spline under **The Slabs**, plus assembly diagnostics, alternative ordering and numbered joint inspection. The maintainer passed [seam Test B](tests/follow-assembly-steps.md#desktop-retest), verifying the active pair changes with **Preview seam number**. The Radial and Spline physical dry fits remain pending.
+The [1.0.0 package](dist/slablabs.zip) adds CNC bit checks and corner reliefs, native Spline paths with automatic orientation, and faster assembly previews. Desktop checks passed. The CNC scrap cut and Radial and Spline physical dry fits remain pending.
 
 ### Export repairs
 
@@ -14,6 +14,8 @@ These repairs cover the angled Cat and concave spline cases found in 0.6.58.
 See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
 ## Next Planned Feature Timeline
+
+- **Folded panels (Spec Kit Phase 17)** is on hold. [CNC desktop and scrap-cut checks](tests/cnc-slot-relief.md)
 
 > [!NOTE]
 > The completed items below track package manifests and matching implementations. Keep the package, README, and this roadmap in sync for each release.
@@ -120,6 +122,11 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Automatic regeneration requires an edit-capable change event, coalescing, recursion protection and safe replacement tests. SolidCraft 0.67.1 accepts read-only listeners. Use manual Run.
 
 ## Completed
+
+**1.0.0**
+
+- Added [CNC cutter checks and dogbones](tests/cnc-slot-relief.md), count-mode edge setbacks and mutually exclusive dowel and second-direction controls.
+- Added [native Spline paths and automatic orientation](tests/follow-a-curved-spine.md#verification-record), separated DXF part IDs from sheet guides, and completed the [assembly preview desktop checks](tests/follow-assembly-steps.md#phase-16c--preview-performance).
 
 **0.6.59**
 

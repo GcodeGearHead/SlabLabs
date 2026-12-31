@@ -163,7 +163,7 @@ impl<'a> Layout<'a> {
                     if let (Some(text), Some(x), Some(y), Some(height)) =
                         (value(1), number(10), number(20), number(40))
                     {
-                        if entity.layer != "GUIDE"
+                        if entity.layer != "PART_IDS"
                             || text != part.label
                             || !x.is_finite()
                             || !y.is_finite()
@@ -172,7 +172,7 @@ impl<'a> Layout<'a> {
                         {
                             return Err(invalid(
                                 "export",
-                                format!("Invalid guide for {}", part.label),
+                                format!("Invalid part label for {}", part.label),
                             ));
                         }
                         sheet.labels.push(Label {
@@ -533,7 +533,7 @@ impl Cut {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DxfEntity, DxfPart, Placement, circle_entity, text_entity};
+    use crate::{DxfEntity, DxfPart, Placement, SheetDxfContent, circle_entity, text_entity};
 
     #[test]
     fn layout_formats_share_closed_paths_and_sheet_sizes() {
@@ -586,6 +586,20 @@ mod tests {
         bad[0].placements[0].part.entities.pop();
         assert!(Layout::new(&bad, 400.0, 600.0).is_err());
         let layout = Layout::new(&sheets, 400.0, 600.0).unwrap();
+        let combined = layout.combined_dxf([1., 0., 0.], None, &[None; 2]);
+        let combined = std::str::from_utf8(&combined).unwrap();
+        let single = layout.sheet_dxf(0, None, SheetDxfContent::All);
+        for (dxf, labels) in [(combined, 2), (&single, 1)] {
+            assert!(dxf.contains("2\nPART_IDS\n70\n0\n62\n2\n"));
+            assert!(dxf.contains("2\nGUIDE\n70\n0\n62\n3\n"));
+            assert_eq!(dxf.matches("8\nPART_IDS\n").count(), labels);
+            assert!(dxf.contains("8\nGUIDE\n"));
+        }
+        let cuts = layout.sheet_dxf(0, None, SheetDxfContent::Cut);
+        let guides = layout.sheet_dxf(0, None, SheetDxfContent::Guides);
+        assert!(!cuts.contains("8\nPART_IDS\n"));
+        assert!(guides.contains("8\nPART_IDS\n"));
+        assert!(!guides.contains("8\nOUTLINE\n"));
         assert!(
             layout
                 .check_inventory(&["A-1".into(), "A-2".into()])

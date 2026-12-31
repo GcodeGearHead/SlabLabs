@@ -94,7 +94,9 @@ To hollow a solid, enable **Hollow model before slicing**, pick the faces to rem
 
 ## Slice directions and section recovery
 
-**The Slabs** groups both sets of slice controls and the dowel option. **Advanced** starts folded and retains the profile repair limit. **Manufacturing → Laser-Cut** defaults on. Switching it off selects the CNC placeholder and prevents preview, model edits, library actions and output until Laser-Cut is selected again.
+**The Slabs** groups the slice controls. **Stacked / Interlocked** shows the dowel and second-direction choices directly below **Slice mode**. Enabling either hides the other. **Advanced** starts collapsed and contains the profile repair limit.
+
+**Manufacturing method** defaults to **Laser-Cut**. Choose **CNC** to enter a bit diameter and enable optional dogbones in interlocking slots. CNC uses zero laser kerf and leaves cutter compensation to CAM. Count-mode interlocking moves the outer cuts inward for slot walls and reserves extra space when CNC dogbones are enabled. [CNC setup](HOW_TO.md#prepare-interlocking-slices-for-cnc)
 
 Confirm the document is in millimetres. SlabLabs rejects
 unknown units, malformed numeric settings and bounds too far from the origin to resolve

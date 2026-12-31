@@ -110,15 +110,18 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         };
         HOST_CALLS.set(0);
         let mut patches = serde_json::Map::new();
+        const ASSEMBLY_PREVIEW_NOTE: &str = "NOTE: Assembly previews can take a moment. Wait for the preview to finish before changing steps.";
+        patches.insert(
+            "assembly_step".into(),
+            json!({"hint": ASSEMBLY_PREVIEW_NOTE}),
+        );
         patches.insert("review_revision".into(), json!({"visible":false}));
         patches.insert("split_scope".into(), json!({"visible":false}));
         patches.insert("inspect_joint_scope".into(), json!({"visible":false}));
         patches.insert("acknowledge_warnings".into(),json!({"enabled":false,"hint":"Select a valid body and file output to review warnings."}));
         regeneration::defaults(&mut patches);
         let profile_only = profiles::dialog(&mut values, &mut patches);
-        if values["laser_cut"] != false {
-            profiles::slice_mode_dialog(&mut values, &mut patches);
-        }
+        profiles::slice_mode_dialog(&mut values, &mut patches);
         if profile_only {
             return Ok(Value::Object(patches).to_string());
         }
@@ -215,8 +218,6 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             "assembly_interlock_status".into(),
             json!({"visible":standard_mode,"enabled": false, "hint": "Select a body to estimate joint walls or stacked contacts."}),
         );
-        patches.entry("connect_slices").or_insert(json!({}))["visible"] =
-            json!(standard_mode && !second_enabled);
         let rod = patches.entry("rod_diameter_mm").or_insert(json!({}));
         rod["visible"] = json!(dowels_enabled);
         rod["hint"] = json!(if dowels_enabled {
@@ -390,7 +391,11 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             "rotation_z_deg",
         )?;
         let (low1, high1) = projected_bounds(min, max, direction1);
-        let max1 = ((high1 - low1) / thickness).floor().max(0.0) as usize;
+        let count_capacity = |key, extent| {
+            interlock::count_clearance(&values, key, thickness)
+                .map_or(0, |shape| slice_count_capacity(extent, thickness, shape))
+        };
+        let max1 = count_capacity("distribution", high1 - low1);
         update_auto_spacing(
             &mut patches,
             &values,
@@ -410,7 +415,7 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 "set2_rotation_z_deg",
             )?;
             let (low2, high2) = projected_bounds(min, max, direction2);
-            let max2 = ((high2 - low2) / thickness).floor().max(0.0) as usize;
+            let max2 = count_capacity("set2_distribution", high2 - low2);
             update_auto_spacing(
                 &mut patches,
                 &values,
@@ -533,9 +538,9 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             };
             patches.entry("split_seam").or_insert(json!({}))["hint"] = json!(hint);
             if let Some(message) = split_fit_hint(&effective) {
-                for key in ["fit_tolerance_mm", "assembly_step"] {
-                    patches.entry(key).or_insert(json!({}))["hint"] = json!(message);
-                }
+                patches.entry("fit_tolerance_mm").or_insert(json!({}))["hint"] = json!(message);
+                patches.entry("assembly_step").or_insert(json!({}))["hint"] =
+                    json!(format!("{message} {ASSEMBLY_PREVIEW_NOTE}"));
             }
         }
         let revision = job_revision(&design, body, &effective).unwrap_or_default();
@@ -1115,6 +1120,12 @@ fn checkpoint(force: bool) -> Result<(), PluginError> {
     Ok(())
 }
 
+fn preview_progress(fraction: f32, message: &str) -> Result<(), PluginError> {
+    checkpoint(false)?;
+    craft::plugin::control::progress(fraction, message);
+    Ok(())
+}
+
 fn precise_mm(x: f64) -> bool {
     x.is_finite() && x.abs() * f64::EPSILON <= LINEAR_MM
 }
@@ -1126,6 +1137,9 @@ fn linear_match(a: f64, b: f64) -> bool {
 use interlock::EPSILON;
 
 fn path_kerf(params: &Value) -> Result<f64, PluginError> {
+    if profiles::cnc_active(params) {
+        return Ok(0.);
+    }
     let kerf = nonnegative(params, "kerf_mm", 0.)?;
     match params.get("compensation_mode").map(Value::as_str) {
         None | Some(Some("SlabLabs")) => Ok(kerf),
@@ -1227,7 +1241,7 @@ fn slice_plan(
     } else {
         ("distribution", "spacing_mm", "slice_count", "omit_slices_a")
     };
-    let (positions, spacing) = slice_positions(
+    let (positions, spacing, capacity) = slice_positions(
         params,
         min,
         max,
@@ -1238,8 +1252,6 @@ fn slice_plan(
         thickness,
     )?;
     let omitted = parse_slice_omissions(params, omit, positions.len())?;
-    let (low, high) = projected_bounds(min, max, direction);
-    let capacity = ((high - low) / thickness).floor() as usize;
     Ok(SlicePlan {
         positions,
         spacing,
@@ -1713,9 +1725,13 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         ));
     }
     let preview = preview_mode(&run_json("plugin.preview", json!({}))?)?;
+    if preview {
+        preview_progress(0.05, "Building assembly preview… Preparing the source")?;
+    }
     // The host discards failed edits and scratch previews. Never delete prior bodies by name.
     let thickness = material_thickness(params)?;
     let wall_minimum = material_wall_minimum(params, thickness)?;
+    let cnc = interlock::CncTool::from_params(params)?;
     let radial = if radial::active(params) {
         Some(radial::Config::new(params, thickness)?)
     } else {
@@ -1752,6 +1768,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             "fit_tolerance_mm",
             "dowel diameter plus fit tolerance minus kerf must be finite and greater than zero",
         ));
+    }
+    if let Some(tool) = cnc.filter(|_| connect_slices) {
+        tool.check_width("Dowel hole", cut_hole)?;
     }
     let direction1 = if let Some(config) = &radial {
         config.family(1).normal
@@ -1807,6 +1826,10 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                 config,
                 scale.unwrap_or([1.; 3]),
                 bbox_center(min, max),
+                (thickness + fit_tolerance.max(0.)) / 2.
+                    + wall_minimum
+                    + cnc.map_or(0., interlock::CncTool::relief_reach)
+                    + LINEAR_MM,
             )
         })
         .transpose()?
@@ -2093,6 +2116,10 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         || params["sheet_sizing"] == "Fixed")
         && layout_requested;
     let capture_profiles = capture_layout || preview || !second_enabled || joint_geometry.is_some();
+    let report_stages = preview && (variable_frames || positions1.len() + positions2.len() > 10);
+    if report_stages {
+        preview_progress(0.25, "Building assembly preview… Creating slices")?;
+    }
     let mut set1 = if let Some(config) = &radial {
         radial::create_sections(
             config,
@@ -2134,11 +2161,8 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             &mut generated_features,
             &mut slice_diagnostics,
             None,
-            if !second_enabled && !connect_slices && !hollowed && !split_enabled {
-                preview_step
-            } else {
-                0
-            },
+            (preview && !second_enabled && !connect_slices && !hollowed && !split_enabled)
+                .then_some(preview_step),
         )?
     };
     let mut set2 = if has_horizontal {
@@ -2188,7 +2212,7 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             &mut generated_features,
             &mut slice_diagnostics,
             reusable,
-            0,
+            None,
         )?
     } else {
         Vec::new()
@@ -2313,6 +2337,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         }));
     }
     let mut interlock_warning = String::new();
+    if report_stages {
+        preview_progress(0.55, "Building assembly preview… Checking joints and fit")?;
+    }
     use interlock::PerpendicularPlates;
     let mut connections = if has_horizontal {
         let layout = match &radial {
@@ -2327,6 +2354,8 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             kerf,
             fit_tolerance,
             wall_minimum,
+            cnc,
+            preview,
             &mut sketches,
             &mut generated_features,
         )?
@@ -2342,7 +2371,8 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             geometry,
             thickness,
             wall_minimum,
-            capture_layout || check_paths,
+            capture_layout || check_paths || cnc.is_some(),
+            cnc,
             &mut sketches,
             &mut generated_features,
         )?;
@@ -2677,14 +2707,20 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         "directions": [direction1, has_horizontal.then_some(support_frame.normal).or(direction2)], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
         "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
         "model_size_mm": model_size,
-        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "compensation_mode":params["compensation_mode"].as_str().unwrap_or("SlabLabs"),
-        "kerf_mm": nonnegative(params,"kerf_mm",0.)?, "path_kerf_mm":kerf, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(cut_hole), "fitted_dowel_diameter_mm":connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
+        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "compensation_mode":if cnc.is_some() {"External"} else {params["compensation_mode"].as_str().unwrap_or("SlabLabs")},
+        "kerf_mm": if cnc.is_some() {0.} else {nonnegative(params,"kerf_mm",0.)?}, "path_kerf_mm":kerf, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(cut_hole), "fitted_dowel_diameter_mm":connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
         "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning),
         "insertion": insertion, "interlocking": interlocking
     }) else {
         unreachable!()
     };
     run_result.extend(sections([&set1, &set2]));
+    if let Some(tool) = cnc {
+        let joints = run_result["interlocking"]["joints"]
+            .as_u64()
+            .map_or(connections.len(), |count| count as usize);
+        run_result.insert("cnc".into(), tool.summary(joints));
+    }
     if let Some(config) = &radial {
         if !config.center_support {
             let warning = run_result["warning"].as_str().unwrap_or_default();
@@ -2875,6 +2911,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         result.insert("assembly_map".into(), Value::Array(steps));
     };
     if preview {
+        if report_stages {
+            preview_progress(0.80, "Building assembly preview… Showing the selected step")?;
+        }
         let mut hidden_bodies = vec![body_name.clone()];
         if job.source != body_name {
             hidden_bodies.push(job.source.clone())
@@ -2928,6 +2967,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         if !capture_layout {
             add_steps(&mut run_result, &plan, &[]);
             return Ok(Value::Object(run_result).to_string());
+        }
+        if report_stages {
+            preview_progress(0.90, "Building assembly preview… Laying out the sheets")?;
         }
     }
 
@@ -3061,6 +3103,15 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                         }
                         let mut proposal = proposal?;
                         let mut reports = proposal.prepare(params, &mut guide_only)?;
+                        if cnc.is_some() && reports.iter().any(|seam| seam["joint"] != "Butt") {
+                            return Err(invalid(
+                                "split_joint",
+                                format!(
+                                    "{}: CNC corner relief covers interlocking slice slots. Choose Butt or larger stock for this split part.",
+                                    parent.label
+                                ),
+                            ));
+                        }
                         if chosen {
                             let mut alternatives = vec![];
                             for other in ["Butt", "Finger", "Puzzle"] {
@@ -3593,6 +3644,17 @@ fn highlight_interlock_warnings(bodies: &[String]) -> Result<(), PluginError> {
     Ok(())
 }
 
+fn slice_count_capacity(
+    extent: f64,
+    thickness: f64,
+    clearance: interlock::CountClearance,
+) -> usize {
+    if extent < thickness {
+        return 0;
+    }
+    ((extent - 2. * clearance.edge).max(0.) / clearance.pitch).floor() as usize + 1
+}
+
 fn slice_positions(
     params: &Value,
     min: [f64; 3],
@@ -3602,7 +3664,7 @@ fn slice_positions(
     spacing_key: &str,
     count_key: &str,
     thickness: f64,
-) -> Result<(Vec<f64>, Option<f64>), PluginError> {
+) -> Result<(Vec<f64>, Option<f64>, usize), PluginError> {
     let (low, high) = projected_bounds(min, max, direction);
     let extent = high - low;
     if !extent.is_finite() || extent < thickness {
@@ -3628,14 +3690,27 @@ fn slice_positions(
             let n = intervals as usize + 1;
             let occupied = thickness + spacing * n.saturating_sub(1) as f64;
             let first = low + (extent - occupied) / 2.0 + thickness / 2.0;
-            Ok((evenly_from(first, spacing, n), Some(spacing)))
+            Ok((
+                evenly_from(first, spacing, n),
+                Some(spacing),
+                (extent / thickness).floor() as usize,
+            ))
         }
         "count" => {
-            let requested = integer(params, count_key, 20)?;
+            let requested = integer(
+                params,
+                count_key,
+                if params["set2_enabled"] == true {
+                    5
+                } else {
+                    20
+                },
+            )?;
             if requested == 0 {
                 return Err(invalid(count_key, "choose at least one slice"));
             }
-            let fit = (extent / thickness).floor().max(1.0) as usize;
+            let clearance = interlock::count_clearance(params, distribution_key, thickness)?;
+            let fit = slice_count_capacity(extent, thickness, clearance);
             let n = requested.min(fit);
             if n > HOST_LIMIT {
                 return Err(invalid(
@@ -3644,10 +3719,14 @@ fn slice_positions(
                 ));
             }
             if n == 1 {
-                Ok((vec![low + (high - low) / 2.0], None))
+                Ok((vec![low + (high - low) / 2.0], None, fit))
             } else {
-                let pitch = (extent - thickness) / (n - 1) as f64;
-                Ok((evenly_from(low + thickness / 2.0, pitch, n), Some(pitch)))
+                let pitch = (extent - 2. * clearance.edge) / (n - 1) as f64;
+                Ok((
+                    evenly_from(low + clearance.edge, pitch, n),
+                    Some(pitch),
+                    fit,
+                ))
             }
         }
         _ => Err(invalid(distribution_key, "choose `spacing` or `count`")),
@@ -4367,11 +4446,12 @@ fn create_slice_set(
     generated_features: &mut Vec<String>,
     diagnostics: &mut Vec<SliceDiagnostic>,
     reusable: Option<&[SliceBody]>,
-    preview_step: usize,
+    stack_preview_step: Option<usize>,
 ) -> Result<Vec<SliceBody>, PluginError> {
     let mut slices: Vec<SliceBody> = Vec::new();
     let mut fine_mesh = None;
-    let repeat = preview_step > 0 && box_sections_repeat(mesh, normal);
+    let repeat = stack_preview_step.is_some() && box_sections_repeat(mesh, normal);
+    let mut previous_parts = 0;
     for (i, offset) in positions.iter().enumerate() {
         let slice_number = i + 1;
         let set_label = if set == 1 { 'A' } else { 'B' };
@@ -4407,7 +4487,8 @@ fn create_slice_set(
             });
             continue;
         }
-        // Reuse the first exact section only within this numbered box preview.
+        let hidden = stack_preview_step.is_some_and(|step| step > 0 && previous_parts >= step);
+        // Reuse the first exact section within a box preview.
         if repeat && !slices.is_empty() && slices[0].islands.len() == 1 {
             let first = &slices[0].islands[0].profile;
             if let Some(edges) = contour_outline(first).filter(|e| {
@@ -4420,7 +4501,7 @@ fn create_slice_set(
                 layer.offset_mm = *offset;
                 layer.plane_offset_mm = safe_offset;
                 layer.body_names.clear();
-                if slices.len() < preview_step {
+                if !hidden {
                     let points = edges.iter().map(|edge| edge.a).collect::<Vec<_>>();
                     let (_, _, names) = create_slice(
                         source,
@@ -4436,11 +4517,13 @@ fn create_slice_set(
                         sketches,
                         generated_features,
                         Some(&[points]),
+                        false,
                     )?
                     .ok_or_else(|| invalid("assembly_step", format!("Unable to preview {name}")))?;
                     layer.body_names = names;
                 }
                 layer.islands[0].names.clone_from(&layer.body_names);
+                previous_parts += layer.islands.len();
                 slices.push(layer);
                 continue;
             }
@@ -4459,6 +4542,7 @@ fn create_slice_set(
             sketches,
             generated_features,
             None,
+            hidden,
         );
         if matches!(&result, Ok(None)) || result.as_ref().is_err_and(is_invalid_section_error) {
             let recovery_mesh = if hollowed && capture {
@@ -4488,18 +4572,22 @@ fn create_slice_set(
                     sketches,
                     generated_features,
                     Some(&loops),
+                    hidden,
                 );
             }
         }
         match result {
-            Ok(Some((profile, islands, body_names))) => slices.push(SliceBody {
-                slice_number,
-                offset_mm: *offset,
-                plane_offset_mm: safe_offset,
-                profile,
-                islands,
-                body_names,
-            }),
+            Ok(Some((profile, islands, body_names))) => {
+                previous_parts += islands.len();
+                slices.push(SliceBody {
+                    slice_number,
+                    offset_mm: *offset,
+                    plane_offset_mm: safe_offset,
+                    profile,
+                    islands,
+                    body_names,
+                });
+            }
             Ok(None) => diagnostics.push(SliceDiagnostic {
                 set: set_label,
                 slice_number,
@@ -4534,6 +4622,7 @@ fn create_slice(
     sketches: &mut Vec<String>,
     generated_features: &mut Vec<String>,
     mesh_loops: Option<&[Vec<[f64; 2]>]>,
+    profiles_only: bool,
 ) -> Result<Option<(Option<DxfPart>, Vec<SliceIsland>, Vec<String>)>, PluginError> {
     let origin = [normal[0] * offset, normal[1] * offset, normal[2] * offset];
     let profile = format!("{name} Profile");
@@ -4626,6 +4715,25 @@ fn create_slice(
             "section",
             format!("{name} has no closed material profile"),
         ));
+    }
+    if profiles_only
+        && island_parts.iter().all(|part| {
+            part_width(part).min(part_height(part))
+                > thickness + 2. * SPLINE_FLATNESS_MM + LINEAR_MM
+                && cut_profile_issue(part).is_none()
+        })
+    {
+        // A later hidden part still needs its exact outline for order, fit and nesting.
+        // Build thin candidates so diagnostics can use the host's measured solid bounds.
+        run_json("sketch.cancel", json!({}))?;
+        let islands = island_parts
+            .into_iter()
+            .map(|profile| SliceIsland {
+                profile,
+                names: Vec::new(),
+            })
+            .collect();
+        return Ok(Some((section, islands, Vec::new())));
     }
     let spline_section = detail.as_ref().is_some_and(|detail| {
         detail["curves"]
@@ -5277,7 +5385,7 @@ fn sketch_curve_entity(curve: &Value, layer: &str) -> Result<DxfEntity, PluginEr
         "spline" => {
             let points = spline_polyline(curve, None).ok_or_else(|| {
                 PluginError::Unsupported(
-                    "Section spline cannot be converted within 0.005 mm. Expected an open, clamped polynomial control spline of degree 1–3.".into(),
+                    "Section spline cannot be converted within 0.005 mm. Expected a nonperiodic spline with valid fit or control data.".into(),
                 )
             })?;
             let mut pairs = vec![(90, points.len().to_string()), (70, "0".into())];
@@ -5303,118 +5411,74 @@ fn sketch_curve_entity(curve: &Value, layer: &str) -> Result<DxfEntity, PluginEr
 const SPLINE_FLATNESS_MM: f64 = 0.0025;
 
 fn spline_polyline(curve: &Value, trim: Option<[[f64; 2]; 2]>) -> Option<Vec<[f64; 2]>> {
-    let degree = usize::try_from(curve["degree"].as_u64()?).ok()?;
-    if curve["control"] != true
-        || curve["periodic"] != false
-        || !(1..=3).contains(&degree)
-        || !curve["weights"].is_null()
-    {
-        return None;
-    }
-    let points = curve["points_at"]
-        .as_array()?
-        .iter()
-        .map(|p| Some([p[0].as_f64()?, p[1].as_f64()?]))
-        .collect::<Option<Vec<_>>>()?;
-    let knots = curve["knots"]
-        .as_array()?
-        .iter()
-        .map(Value::as_f64)
-        .collect::<Option<Vec<_>>>()?;
-    let count = points.len();
-    if count <= degree
-        || knots.len() != count + degree + 1
-        || knots.windows(2).any(|w| w[0] > w[1])
-        || knots[degree] >= knots[count]
-        || knots[..=degree].iter().any(|k| *k != knots[degree])
-        || knots[count..].iter().any(|k| *k != knots[count])
-    {
-        return None;
-    }
-
-    let evaluate = |span, t| {
-        let mut active = [[0.0; 2]; 4];
-        active[..=degree].copy_from_slice(&points[span - degree..=span]);
-        for level in 1..=degree {
-            for j in (level..=degree).rev() {
-                let i = span - degree + j;
-                let f = (t - knots[i]) / (knots[i + degree + 1 - level] - knots[i]);
-                active[j] = std::array::from_fn(|axis| {
-                    active[j - 1][axis] * (1.0 - f) + active[j][axis] * f
-                });
-            }
-        }
-        active[degree]
+    let spline = curved::Spline::from_curve(curve, |[x, y]| [x, y, 0.])?;
+    let xy = |point| {
+        let [x, y, _] = curved::cartesian(point);
+        [x, y]
     };
-    let mut range = [knots[degree], knots[count]];
+    let mut range = [0., 1.];
     let mut reverse = false;
-    if let Some(ends) = trim {
-        // The host can report free-form trims as arc-length fractions.
-        // Locate endpoints in knot space only on a monotone coordinate.
-        let axis = (0..2).find(|&axis| {
-            points[0][axis] != points[count - 1][axis]
-                && (points.windows(2).all(|p| p[0][axis] <= p[1][axis])
-                    || points.windows(2).all(|p| p[0][axis] >= p[1][axis]))
-        })?;
-        let increasing = points[0][axis] < points[count - 1][axis];
-        let at = |t| {
-            evaluate(
-                knots
-                    .partition_point(|k| *k <= t)
-                    .saturating_sub(1)
-                    .min(count - 1),
-                t,
-            )
-        };
-        for (i, end) in ends.into_iter().enumerate() {
-            let (mut lo, mut hi) = (knots[degree], knots[count]);
-            for _ in 0..48 {
-                let mid = lo + (hi - lo) / 2.0;
-                if (at(mid)[axis] < end[axis]) == increasing {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let t = lo + (hi - lo) / 2.0;
-            if distance2(at(t), end) > SPLINE_FLATNESS_MM.powi(2) {
-                return None;
-            }
-            range[i] = t;
-        }
-        if range[0] > range[1] {
+    if let Some([a, b]) = trim {
+        let first = xy(*spline.points.first()?);
+        let last = xy(*spline.points.last()?);
+        let close = |p, q| distance2(p, q) <= 1e-16;
+        if close(a, last) && close(b, first) && !close(first, last) {
             reverse = true;
-            range.swap(0, 1);
+        } else if !(close(a, first) && close(b, last)) {
+            // The host can report free-form trims as arc-length fractions.
+            // Locate endpoints in knot space only on a monotone coordinate.
+            let points: Vec<_> = spline.points.iter().copied().map(xy).collect();
+            let axis = (0..2).find(|&axis| {
+                first[axis] != last[axis]
+                    && (points.windows(2).all(|p| p[0][axis] <= p[1][axis])
+                        || points.windows(2).all(|p| p[0][axis] >= p[1][axis]))
+            })?;
+            let increasing = first[axis] < last[axis];
+            let at = |t| xy(spline.at(t, false));
+            for (i, end) in [a, b].into_iter().enumerate() {
+                let (mut lo, mut hi) = (0., 1.);
+                for _ in 0..48 {
+                    let mid = lo + (hi - lo) / 2.0;
+                    if (at(mid)[axis] < end[axis]) == increasing {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let t = lo + (hi - lo) / 2.0;
+                if distance2(at(t), end) > SPLINE_FLATNESS_MM.powi(2) {
+                    return None;
+                }
+                range[i] = t;
+            }
+            if range[0] > range[1] {
+                reverse = true;
+                range.swap(0, 1);
+            }
         }
     }
 
     let mut vertices = Vec::new();
-    for span in degree..count {
-        let lo = knots[span].max(range[0]);
-        let hi = knots[span + 1].min(range[1]);
-        if lo >= hi {
+    for (lo, hi, mut controls) in spline.bezier_spans() {
+        let [a, b] = [range[0].max(lo), range[1].min(hi)];
+        if a >= b {
             continue;
         }
-        let a = evaluate(span, lo);
-        let b = evaluate(span, lo + (hi - lo) / 3.0);
-        let c = evaluate(span, hi - (hi - lo) / 3.0);
-        let d = evaluate(span, hi);
+        if b < hi {
+            (controls, _) = split_spline_span(controls, (b - lo) / (hi - lo));
+        }
+        if a > lo {
+            (_, controls) = split_spline_span(controls, (a - lo) / (b - lo));
+        }
+        let start = xy(controls[0]);
         if let Some(&last) = vertices.last() {
-            if distance2(last, a) > 1e-16 {
+            if distance2(last, start) > 1e-16 {
                 return None;
             }
         } else {
-            vertices.push(a);
+            vertices.push(start);
         }
-        if [a, b, c, d].iter().flatten().any(|v| !v.is_finite()) {
-            return None;
-        }
-        // Recover the cubic Bézier controls from the polynomial span at 0, 1/3, 2/3 and 1.
-        let u: [f64; 2] = std::array::from_fn(|i| (27.0 * b[i] - 8.0 * a[i] - d[i]) / 6.0);
-        let v: [f64; 2] = std::array::from_fn(|i| (27.0 * c[i] - a[i] - 8.0 * d[i]) / 6.0);
-        let control1 = std::array::from_fn(|i| (2.0 * u[i] - v[i]) / 3.0);
-        let control2 = std::array::from_fn(|i| (2.0 * v[i] - u[i]) / 3.0);
-        flatten_spline_span([a, control1, control2, d], &mut vertices, 0)?;
+        flatten_spline_span(controls, &mut vertices, 0)?;
     }
     if vertices.len() < 2 {
         return None;
@@ -5429,32 +5493,47 @@ fn spline_polyline(curve: &Value, trim: Option<[[f64; 2]; 2]>) -> Option<Vec<[f6
     Some(vertices)
 }
 
+fn split_spline_span(mut level: Vec<[f64; 4]>, t: f64) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
+    let mut left = vec![level[0]];
+    let mut right = vec![level[level.len() - 1]];
+    for n in (1..level.len()).rev() {
+        for i in 0..n {
+            level[i] =
+                std::array::from_fn(|axis| level[i][axis] * (1. - t) + level[i + 1][axis] * t);
+        }
+        left.push(level[0]);
+        right.push(level[n - 1]);
+    }
+    right.reverse();
+    (left, right)
+}
+
 fn flatten_spline_span(
-    [a, b, c, d]: [[f64; 2]; 4],
+    controls: Vec<[f64; 4]>,
     vertices: &mut Vec<[f64; 2]>,
     depth: usize,
 ) -> Option<()> {
     if depth > 16 || vertices.len() >= 8192 {
         return None;
     }
-    let chord = BoundarySegment { a, b: d };
-    // The Bézier curve lies in the convex hull of its controls.
-    if [b, c]
+    let xy = |point| {
+        let [x, y, _] = curved::cartesian(point);
+        [x, y]
+    };
+    let a = xy(controls[0]);
+    let b = xy(*controls.last()?);
+    let chord = BoundarySegment { a, b };
+    // A positive-weight rational Bézier lies in the convex hull of its Cartesian controls.
+    if controls
         .iter()
-        .all(|p| point_segment_distance2(*p, &chord) <= SPLINE_FLATNESS_MM.powi(2))
+        .all(|&point| point_segment_distance2(xy(point), &chord) <= SPLINE_FLATNESS_MM.powi(2))
     {
-        vertices.push(d);
+        vertices.push(b);
         return Some(());
     }
-    let midpoint = |p: [f64; 2], q: [f64; 2]| std::array::from_fn(|i| (p[i] + q[i]) / 2.0);
-    let ab = midpoint(a, b);
-    let bc = midpoint(b, c);
-    let cd = midpoint(c, d);
-    let abc = midpoint(ab, bc);
-    let bcd = midpoint(bc, cd);
-    let mid = midpoint(abc, bcd);
-    flatten_spline_span([a, ab, abc, mid], vertices, depth + 1)?;
-    flatten_spline_span([mid, bcd, cd, d], vertices, depth + 1)
+    let (left, right) = split_spline_span(controls, 0.5);
+    flatten_spline_span(left, vertices, depth + 1)?;
+    flatten_spline_span(right, vertices, depth + 1)
 }
 
 fn circle_entity(center: [f64; 2], diameter: f64) -> DxfEntity {
@@ -5472,7 +5551,7 @@ fn circle_entity(center: [f64; 2], diameter: f64) -> DxfEntity {
 fn text_entity(text: &str, at: [f64; 2], height: f64) -> DxfEntity {
     DxfEntity {
         kind: "TEXT".into(),
-        layer: "GUIDE".into(),
+        layer: "PART_IDS".into(),
         pairs: vec![
             (10, at[0].to_string()),
             (20, at[1].to_string()),
@@ -7177,6 +7256,17 @@ enum SheetDxfContent {
     Guides,
 }
 
+const SHEET_DXF_LAYERS: &str = concat!(
+    "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n6\n",
+    "0\nLAYER\n2\nENGRAVE_GUIDES\n70\n0\n62\n4\n6\nCONTINUOUS\n",
+    "0\nLAYER\n2\nSEAM_IDS\n70\n0\n62\n3\n6\nCONTINUOUS\n",
+    "0\nLAYER\n2\nOUTLINE\n70\n0\n62\n1\n6\nCONTINUOUS\n",
+    "0\nLAYER\n2\nHOLES\n70\n0\n62\n5\n6\nCONTINUOUS\n",
+    "0\nLAYER\n2\nGUIDE\n70\n0\n62\n3\n6\nCONTINUOUS\n",
+    "0\nLAYER\n2\nPART_IDS\n70\n0\n62\n2\n6\nCONTINUOUS\n",
+    "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
+);
+
 fn single_sheet_dxf(
     sheet: &PackSheet,
     sheet_number: usize,
@@ -7184,9 +7274,8 @@ fn single_sheet_dxf(
     percent: Option<f64>,
     content: SheetDxfContent,
 ) -> String {
-    let mut out = String::from(
-        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n5\n0\nLAYER\n2\nENGRAVE_GUIDES\n70\n0\n62\n4\n6\nCONTINUOUS\n0\nLAYER\n2\nSEAM_IDS\n70\n0\n62\n3\n6\nCONTINUOUS\n0\nLAYER\n2\nOUTLINE\n70\n0\n62\n1\n6\nCONTINUOUS\n0\nLAYER\n2\nHOLES\n70\n0\n62\n5\n6\nCONTINUOUS\n0\nLAYER\n2\nGUIDE\n70\n0\n62\n3\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
-    );
+    let mut out = String::from("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
+    out.push_str(SHEET_DXF_LAYERS);
     if !matches!(content, SheetDxfContent::Cut) {
         out.push_str(&format!(
         "0\nTEXT\n8\nGUIDE\n10\n5\n20\n5\n40\n4\n1\nSHEET {sheet_number} OF {sheet_count} - {}\n",
@@ -7198,7 +7287,7 @@ fn single_sheet_dxf(
         for entity in &placement.part.entities {
             let guide = matches!(
                 entity.layer.as_str(),
-                "GUIDE" | "ENGRAVE_GUIDES" | "SEAM_IDS"
+                "GUIDE" | "PART_IDS" | "ENGRAVE_GUIDES" | "SEAM_IDS"
             );
             if match content {
                 SheetDxfContent::All => true,
@@ -7323,7 +7412,7 @@ fn multi_layout_dxf(
     );
     let sheet_pitch = paper_w + 20.0;
     let guide_x = (sheets.len() as f64) * sheet_pitch + 10.0;
-    out.push_str("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n5\n0\nLAYER\n2\nENGRAVE_GUIDES\n70\n0\n62\n4\n6\nCONTINUOUS\n0\nLAYER\n2\nSEAM_IDS\n70\n0\n62\n3\n6\nCONTINUOUS\n0\nLAYER\n2\nOUTLINE\n70\n0\n62\n1\n6\nCONTINUOUS\n0\nLAYER\n2\nHOLES\n70\n0\n62\n5\n6\nCONTINUOUS\n0\nLAYER\n2\nGUIDE\n70\n0\n62\n3\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
+    out.push_str(SHEET_DXF_LAYERS);
     for (i, sheet) in sheets.iter().enumerate() {
         let offset = i as f64 * sheet_pitch;
         out.push_str(&format!("0\nLINE\n8\nGUIDE\n10\n{offset}\n20\n0\n11\n{}\n21\n0\n0\nLINE\n8\nGUIDE\n10\n{}\n20\n0\n11\n{}\n21\n{paper_h}\n0\nLINE\n8\nGUIDE\n10\n{}\n20\n{paper_h}\n11\n{offset}\n21\n{paper_h}\n0\nLINE\n8\nGUIDE\n10\n{offset}\n20\n{paper_h}\n11\n{offset}\n21\n0\n",offset+paper_w,offset+paper_w,offset+paper_w,offset+paper_w));
@@ -7896,8 +7985,28 @@ mod nesting_tests {
         assert_eq!(reversed.first(), Some(&trim[0]));
         assert_eq!(reversed.last(), Some(&trim[1]));
         assert!(reversed.iter().any(|p| p[1] > 7.49));
-        curve["weights"] = json!([1, 2, 1, 1]);
+        curve["weights"] = json!([1, 0, 1, 1]);
         assert!(sketch_curve_entity(&curve, "HOLES").is_err());
+    }
+
+    #[test]
+    fn closed_weighted_section_spline_stays_within_chord_tolerance() {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let curve = json!({
+            "type":"spline", "degree":2, "control":true, "periodic":false,
+            "knots":[0,0,0,1,1,2,2,3,3,4,4,4],
+            "points_at":[[10,0],[10,10],[0,10],[-10,10],[-10,0],[-10,-10],[0,-10],[10,-10],[10,0]],
+            "weights":[1,w,1,w,1,w,1,w,1]
+        });
+        let entity = sketch_curve_entity(&curve, "OUTLINE").unwrap();
+        let segments = boundary_segments([&entity]).unwrap();
+        assert_eq!(segments.first().unwrap().a, segments.last().unwrap().b);
+        for i in 0..360 {
+            let (y, x) = f64::from(i).to_radians().sin_cos();
+            assert!(segments.iter().any(|e| {
+                point_segment_distance2([x * 10., y * 10.], e) <= SPLINE_FLATNESS_MM.powi(2)
+            }));
+        }
     }
 
     #[test]

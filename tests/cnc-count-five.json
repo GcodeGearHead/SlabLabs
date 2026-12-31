@@ -1,0 +1,10 @@
+{
+  "entry":"stack","design":"box_reference.sc",
+  "params":{"laser_cut":false,"cnc_bit_diameter_mm":2,"kerf_mm":0.25,
+    "distribution":"count","slice_count":5,"set2_enabled":true,"set2_distribution":"count",
+    "set2_slice_count":5,"export_combined":true,"export_pdf":true},
+  "expect":{"reply":{"result":{"planned_slices":[5,5],"kerf_mm":0,"path_kerf_mm":0,
+    "interlocking":{"joints":25,"rejected_joints":0,"has_errors":false},
+    "cnc":{"bit_diameter_mm":2,"dogbone_reliefs":100},
+    "files":["slice-all-sheets.dxf","slice-all-sheets.pdf"]}}}
+}

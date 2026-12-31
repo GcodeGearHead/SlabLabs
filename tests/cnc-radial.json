@@ -1,0 +1,8 @@
+{
+  "entry": "stack", "design": "rib-8.sc",
+  "params": {"laser_cut":false,"cnc_bit_diameter_mm":2,"slice_mode":"Radial",
+    "body":"Rib-8","radial_axis_x_mm":10,"radial_count":8,"export_combined":true,"export_pdf":true,
+    "validate_insertion":true},
+  "expect":{"reply":{"result":{"cnc":{"bit_diameter_mm":2,"dogbone_reliefs":32},
+    "insertion":{"clear":true,"steps":9}}}}
+}

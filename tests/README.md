@@ -3,9 +3,9 @@
 ## 0.6.58 dialog checks
 
 - Start with a box. Expand Setup to check Final model size. In The Slabs, turn on the second direction. Set B should appear and the dowel option should disappear. Switch back to one direction to see dowels again.
-- Leave Laser-Cut checked for the normal controls. Uncheck it to see the CNC notice. Run must stop before edits or file writes. Check Laser-Cut again to return.
+- In the 0.6.58 package, unchecking Laser-Cut displayed a CNC notice and Run stopped before edits or file writes. For the new CNC behavior, see [CNC slot relief](cnc-slot-relief.md).
 - Reopen the command and check that Advanced starts folded. Export should offer Combined DXF with all sheets and ZIP of separate DXFs. With both on, expect a combined file and a ZIP with one DXF per sheet.
-- Use [manufacturing-laser.json](manufacturing-laser.json) and [manufacturing-cnc.json](manufacturing-cnc.json) for the corresponding host cases. The [full export case](lay-out-sheets.json) also exercises explicit per-sheet output for scripts.
+- Use [manufacturing-laser.json](manufacturing-laser.json) for the laser check. The [full export case](lay-out-sheets.json) also exercises explicit per-sheet output for scripts.
 
 See [split job checks](split-planning.md) for the 0.6.55 desktop results and walkthrough, transfer results and known SolidCraft 0.75.0 failures. The 3 mm digital reference and trial log are in [calibration](../assets/calibration/README.md).
 

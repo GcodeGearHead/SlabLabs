@@ -43,6 +43,28 @@ For a physical trial dry-fit each clear job in order. Record measured stock,
 kerf, fit, fixture or dowel interference and guide discrepancies. Stop on
 resistance. Do not fabricate the deliberately blocked case.
 
+## Phase 16C · Preview performance
+
+SolidCraft 0.78.0 discards each dialog preview's scratch design. SlabLabs reports its build stages through the host progress interface, skips solids for later hidden stacked parts with verified outlines, and groups disjoint slot cuts on the same Radial or Spline plate. [Host preview contract](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#preview)
+
+Windows headless timings in milliseconds. First build is the median of three fresh CLI runs. The other columns are medians of five alternating runs per package with the source restored between previews. Desktop debounce and rendering are excluded.
+
+| Fixture | First build | Step 1 | Step 2 | Later step |
+| --- | ---: | ---: | ---: | ---: |
+| Box, 5 parts | 480 → 490 | 461 → 467 | 463 → 455 | 443 → 456 (5) |
+| Spline, 8 parts | 1,672 → 1,257 | 1,200 → 931 | 1,193 → 969 | 1,170 → 931 (8) |
+| Angled Cat, 30 parts | 945 → 859 | 753 → 465 | 736 → 465 | 736 → 562 (12) |
+
+Twelve before/after preview comparisons preserved visible body bounds and volume, visible part IDs, assembly order and warnings. Twelve packaged cases, the focused Rust budget check and the rebuilt ZIP check passed. The maintainer passed the desktop retest. The building message appeared and steps were faster, with a noticeable wait remaining. An inline note below **Assembly preview step** now explains the wait. The Radial and Spline physical dry fits remain pending.
+
+### Desktop retest
+
+1. Install the rebuilt ZIP and open a fresh copy of [arc-5.sc](arc-5.sc). Show **Arc spine**, then open SlabLabs and enter `Arc-5` as **Body name**.
+2. Select **Spline** and pick **Arc spine**. Use **Automatic** orientation, five slices, three support plates, **Laser-Cut**, and 2 mm material. Keep **Preview** on and start at assembly step 0. Watch the operation status at the bottom right for **Building assembly preview…** and time until all eight parts appear.
+3. Time steps 2, 4 and 8 separately. Step 2 should show C-1 and C-2, step 4 should add S-1 to the three supports, and step 8 should show all eight parts. Return to step 2 and verify only those two supports remain visible.
+4. Change **Support plate count** to 1. Confirm step 2 now shows C-1 and S-1. Close the dialog and confirm the source design has no preview parts.
+5. To time a stacked model, open [cat_model.sc](cat_model.sc). Use one direction, 20 requested planes in **count** mode, 3 mm material, and X/Y/Z rotations of 8°/0°/90°. Preview steps 0, 1, 2 and 12. This case has 30 parts across its 20 planes.
+
 ## 0.6.39 digital dry fits
 
 Windows, SolidCraft CLI 0.67.0, 5,000 host calls. A disposable build
