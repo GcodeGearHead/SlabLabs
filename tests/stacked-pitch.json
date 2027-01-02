@@ -1,0 +1,45 @@
+{
+  "entry": "stack",
+  "design": "stacked-positioning.sc",
+  "params": {
+    "distribution": "spacing",
+    "slice_count": 1,
+    "material_profile": "Custom",
+    "material_thickness_mm": 2.99,
+    "rotation_x_deg": 0,
+    "rotation_y_deg": 0,
+    "rotation_z_deg": 90,
+    "kerf_mm": 0,
+    "fit_tolerance_mm": 0,
+    "sheet_preset": "Custom",
+    "sheet_sizing": "Fixed",
+    "sheet_width_mm": 200,
+    "sheet_height_mm": 200,
+    "sheet_margin_mm": 5,
+    "stock_rotation": false,
+    "material_rotation": false,
+    "positioning_outlines": false,
+    "export_individual": true,
+    "export_combined": true,
+    "export_zip": true,
+    "export_preview_svg": true,
+    "export_pdf": true,
+    "export_eps": true,
+    "export_assembly": true,
+    "create_editable_layout": true,
+    "acknowledge_warnings": true,
+    "file_prefix": "pitch",
+    "spacing_mm": 2.99
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "stacked_height": {
+          "layers": 10,
+          "assembled_mm": 29.900000000000002,
+          "glue_included": false
+        }
+      }
+    }
+  }
+}

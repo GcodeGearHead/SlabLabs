@@ -113,6 +113,8 @@ const SETS: &[&str] = &[
     "hollow_model",
     "shell_thickness_mm",
     "repair_limit_mm",
+    "positioning_outlines",
+    "positioning_underside",
 ];
 const JOINT: &[&str] = &["connect_slices", "rod_diameter_mm", "validate_insertion"];
 const SET_A: &[&str] = &[
@@ -148,13 +150,40 @@ const MODEL: &[&str] = &[
 ];
 
 pub(super) fn inactive_slice_field(key: &str, params: &Value) -> bool {
+    if key == "positioning_underside" {
+        return !positioning::active(params);
+    }
+    if key == "positioning_outlines" {
+        return !positioning::available(params);
+    }
+    if key == "stacked_height" {
+        return true;
+    }
     if matches!(key, "cnc_bit_diameter_mm" | "cnc_dogbones") {
         return !cnc_active(params);
     }
     if matches!(key, "kerf_mm" | "compensation_mode") && cnc_active(params) {
         return true;
     }
-    let standard = !radial::active(params) && !curved::active(params);
+    let standard = !radial::active(params) && !curved::active(params) && !folded::active(params);
+    match key {
+        "slice_count" => return !standard || params["distribution"] != "count",
+        "spacing_mm" => return !standard || params["distribution"] == "count",
+        "set2_slice_count" => {
+            return !standard
+                || params["set2_enabled"] != true
+                || params["set2_distribution"] != "count";
+        }
+        "set2_spacing_mm" => {
+            return !standard
+                || params["set2_enabled"] != true
+                || params["set2_distribution"] == "count";
+        }
+        _ => {}
+    }
+    if folded::FIELDS.contains(&key) {
+        return !folded::active(params);
+    }
     if radial::FIELDS.contains(&key) {
         return !radial::active(params);
     }
@@ -174,7 +203,8 @@ pub(super) fn inactive_slice_field(key: &str, params: &Value) -> bool {
 pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Map<String, Value>) {
     let radial = radial::active(values);
     let curved = curved::active(values);
-    let standard = !radial && !curved;
+    let folded = folded::active(values);
+    let standard = !radial && !curved && !folded;
     let interlocked = values["set2_enabled"] == true;
     let preset = !text(values, "fabrication_preset").is_empty();
     let mut state =
@@ -182,6 +212,28 @@ pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Ma
     if !state.is_object() {
         state = json!({});
     }
+    let reset = values["reset_slice_mode"] == true && state["reset_applied"] != true;
+    state["reset_applied"] = json!(values["reset_slice_mode"] == true);
+    if folded && (state["active"] != "Folded panels" || reset) && !preset {
+        if state["active"] != "Folded panels" {
+            state["slice_material"] = json!({
+                "material_profile": values["material_profile"],
+                "material_thickness_mm": values["material_thickness_mm"]
+            });
+        }
+        values["material_profile"] = json!("Custom");
+        values["material_thickness_mm"] = json!(0.2);
+        patches.entry("material_profile").or_insert(json!({}))["value"] = json!("Custom");
+        patches.entry("material_thickness_mm").or_insert(json!({}))["value"] = json!(0.2);
+    } else if !folded && state["active"] == "Folded panels" && !preset {
+        for key in ["material_profile", "material_thickness_mm"] {
+            if let Some(value) = state["slice_material"].get(key).filter(|v| !v.is_null()) {
+                values[key] = value.clone();
+                patches.entry(key).or_insert(json!({}))["value"] = value.clone();
+            }
+        }
+    }
+    state["active"] = values["slice_mode"].clone();
     let mode = if interlocked {
         "Interlocked"
     } else {
@@ -217,20 +269,32 @@ pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Ma
             }
         }
     }
-    if values["reset_slice_mode"] == true {
+    if reset {
         if !preset {
             let fields = schema();
             let groups: &[&[&str]] = if radial {
                 &[radial::FIELDS]
             } else if curved {
                 &[curved::FIELDS]
+            } else if folded {
+                &[folded::FIELDS]
             } else if interlocked {
                 &[SET_A, SET_B]
             } else {
-                &[SET_A, DOWELS]
+                &[
+                    SET_A,
+                    DOWELS,
+                    &["positioning_outlines", "positioning_underside"],
+                ]
             };
             for key in groups.iter().flat_map(|fields| fields.iter().copied()) {
-                values[key] = fields[key]["default"].clone();
+                values[key] = fields[key].get("default").cloned().unwrap_or_else(|| {
+                    if fields[key]["type"] == "array" {
+                        json!([])
+                    } else {
+                        Value::Null
+                    }
+                });
                 patches.entry(key).or_insert(json!({}))["value"] = values[key].clone();
             }
             if standard && interlocked {
@@ -264,13 +328,53 @@ pub(super) fn slice_mode_dialog(values: &mut Value, patches: &mut serde_json::Ma
         patches.entry(key).or_insert(json!({}))["visible"] =
             json!(curved && (key != "curved_support_count" || values["curved_support"] != false));
     }
+    for &key in folded::FIELDS {
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(folded && key != "folded_state");
+    }
     for &key in SET_A {
-        patches.entry(key).or_insert(json!({}))["visible"] = json!(standard);
+        let show = match key {
+            "slice_count" => values["distribution"] == "count",
+            "spacing_mm" => values["distribution"] != "count",
+            _ => true,
+        };
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(standard && show);
+    }
+    for &key in SET_B {
+        let show = match key {
+            "set2_slice_count" => values["set2_distribution"] == "count",
+            "set2_spacing_mm" => values["set2_distribution"] != "count",
+            _ => true,
+        };
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(standard && interlocked && show);
     }
     let dowels = standard && !interlocked && values["connect_slices"] == true;
     patches.entry("set2_enabled").or_insert(json!({}))["visible"] = json!(standard && !dowels);
     patches.entry("connect_slices").or_insert(json!({}))["visible"] =
         json!(standard && !interlocked);
+    patches.entry("rod_diameter_mm").or_insert(json!({}))["visible"] = json!(dowels);
+    patches.entry("positioning_outlines").or_insert(json!({}))["visible"] =
+        json!(standard && !interlocked);
+    patches.entry("positioning_underside").or_insert(json!({}))["visible"] =
+        json!(standard && !interlocked && values["positioning_outlines"] == true);
+    patches.insert("stacked_height".into(),json!({"visible":standard && !interlocked,"enabled":false,"hint":"Select a body to calculate assembled height."}));
+    for key in [
+        "replace_revision",
+        "folded_state",
+        "spacing_auto_reference_mm",
+        "set2_spacing_auto_reference_mm",
+        "split_scope",
+        "inspect_joint_scope",
+        "review_revision",
+    ] {
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(false);
+    }
+    let mode = size_mode(values);
+    patches.entry("size_longest_mm").or_insert(json!({}))["visible"] = json!(mode == "Uniform");
+    for key in SIZE_AXES {
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(mode == "Per axis");
+    }
+    patches.entry("material_thickness_mm").or_insert(json!({}))["visible"] =
+        json!(text(values, "material_profile") == "Custom");
     if !standard {
         for key in [
             "inspect_joint",
@@ -337,8 +441,25 @@ fn snapshot(kind: &str, p: &Value) -> ResultOf<Value> {
             }
         }
         "preset" => {
+            let fields = schema();
+            let pitch = default_pitch(material_thickness(p)?);
             let group = |keys: &[&str]| {
-                Value::Object(keys.iter().map(|&k| (k.into(), p[k].clone())).collect())
+                Value::Object(
+                    keys.iter()
+                        .map(|&k| {
+                            (
+                                k.into(),
+                                p.get(k).cloned().unwrap_or_else(|| {
+                                    if matches!(k, "spacing_mm" | "set2_spacing_mm") {
+                                        json!(pitch)
+                                    } else {
+                                        fields[k]["default"].clone()
+                                    }
+                                }),
+                            )
+                        })
+                        .collect(),
+                )
             };
             data = json!({"materialSnapshot":snapshot("material",p)?,"stockSnapshot":snapshot("stock",p)?,
  "mode":if p["set2_enabled"]==true{"interlocked"}else{"stacked"},"sliceSets":group(SETS),"joint":group(JOINT),"nesting":p["nesting_method"],"split":split_snapshot(p)});
@@ -352,6 +473,11 @@ fn snapshot(kind: &str, p: &Value) -> ResultOf<Value> {
                 data["sliceSets"] = group(MODEL);
                 data.as_object_mut().unwrap().remove("joint");
                 data["curved"] = group(curved::FIELDS);
+            } else if folded::active(p) {
+                data["mode"] = json!("folded");
+                data["sliceSets"] = group(MODEL);
+                data.as_object_mut().unwrap().remove("joint");
+                data["folded"] = group(folded::SETTINGS);
             }
         }
         _ => return Err(bad("Unknown record type.")),
@@ -380,6 +506,7 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
                     return Err(bad("Check material type and profile schema."));
                 }
                 patch["material_profile"] = json!("Custom");
+                patch["grain_direction"] = json!(grain_axis(text(patch, "grain_direction")));
             } else {
                 patch["sheet_sizing"] = d["sizing"].clone();
                 patch["sheet_preset"] = json!("Custom");
@@ -394,10 +521,13 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
             unpack_split(&d["split"], patch)?;
             let radial_mode = d["mode"] == "radial";
             let curved_mode = d["mode"] == "curved";
+            let folded_mode = d["mode"] == "folded";
             let groups = if radial_mode {
                 [("sliceSets", MODEL), ("radial", radial::FIELDS)]
             } else if curved_mode {
                 [("sliceSets", MODEL), ("curved", curved::FIELDS)]
+            } else if folded_mode {
+                [("sliceSets", MODEL), ("folded", folded::SETTINGS)]
             } else {
                 [("sliceSets", SETS), ("joint", JOINT)]
             };
@@ -410,7 +540,14 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
                 }
                 for &field in keys {
                     patch[field] = match (key, field, d[key].get(field)) {
+                        (_, "spacing_mm" | "set2_spacing_mm", Some(value))
+                            if value.as_f64().is_some() =>
+                        {
+                            json!(default_pitch(value.as_f64().unwrap()))
+                        }
                         (_, _, Some(value)) => value.clone(),
+                        ("sliceSets", "positioning_outlines", None) => json!(false),
+                        ("sliceSets", "positioning_underside", None) => json!(false),
                         ("radial", "radial_center_support", None) => json!(true),
                         ("radial", "radial_horizontal_count", None) => json!(1),
                         ("curved", "curved_support", None) => json!(true),
@@ -421,6 +558,7 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
             }
             if !radial_mode
                 && !curved_mode
+                && !folded_mode
                 && d["mode"]
                     != if patch["set2_enabled"] == true {
                         "interlocked"
@@ -434,9 +572,14 @@ fn unpack(kind: &str, d: &Value, patch: &mut Value) -> ResultOf<()> {
                 "Radial"
             } else if curved_mode {
                 "Curved"
+            } else if folded_mode {
+                "Folded panels"
             } else {
                 "Stacked / Interlocked"
             });
+            if folded_mode {
+                patch["folded_edge"] = json!("");
+            }
             patch["nesting_method"] = d["nesting"].clone();
         }
         _ => return Err(bad("Unknown profile type.")),
@@ -492,6 +635,8 @@ fn validate(kind: &str, d: &Value) -> ResultOf<Value> {
             radial::Config::new(&patch, material_thickness(&patch)?)?;
         } else if curved::active(&patch) {
             curved::Config::new(&patch)?;
+        } else if folded::active(&patch) {
+            folded::validate_settings(&patch)?;
         }
         if patch["connect_slices"] == true
             && patch["set2_enabled"] != true
@@ -655,7 +800,7 @@ fn filename<'a>(p: &'a Value, kind: &str) -> ResultOf<&'a str> {
 const SELECTORS: [(&str, &str); 3] = [
     ("fabrication_preset", "preset"),
     ("material_profile", "material"),
-    ("sheet_preset", "stock"),
+    ("stock_size_preset", "stock"),
 ];
 fn saved_id(item: &Value) -> String {
     format!("saved:{}", item["id"])
@@ -671,17 +816,15 @@ fn choices(db: &Value, kind: &str, management: bool) -> Vec<Value> {
                         .map(|v| json!({"const":v,"title":format!("{v} (thickness only)")})),
                 )
                 .collect(),
-            "stock" => std::iter::once(json!({"const":"Custom","title":"Custom stock"}))
-                .chain(
-                    [
-                        "400 × 400 mm",
-                        "600 × 400 mm",
-                        "600 × 600 mm",
-                        "1220 × 2440 mm",
-                    ]
-                    .map(|v| json!({"const":v,"title":format!("{v} (size only)")})),
-                )
-                .collect(),
+            "stock" => [
+                "400 × 400 mm",
+                "600 × 400 mm",
+                "600 × 600 mm",
+                "1220 × 2440 mm",
+            ]
+            .map(|v| json!({"const":v,"title":format!("{v} (fixed size)")}))
+            .into_iter()
+            .collect(),
             _ => vec![json!({"const":"","title":"None (individual settings)"})],
         }
     };
@@ -724,7 +867,21 @@ fn selected_settings(db: &Value, p: &Value, check: bool) -> ResultOf<Value> {
         if preset != (kind == "preset") {
             continue;
         }
-        let id = text(p, key);
+        let id = if kind == "stock" {
+            let legacy = text(p, "sheet_preset");
+            if legacy == "Custom"
+                || (legacy == "Fixed" && p["stock_size_source"] == "Manual dimensions")
+            {
+                continue;
+            }
+            if legacy.starts_with("saved:") {
+                legacy
+            } else {
+                text(p, key)
+            }
+        } else {
+            text(p, key)
+        };
         if !id.starts_with("saved:") && !preset {
             continue;
         }
@@ -738,6 +895,11 @@ fn selected_settings(db: &Value, p: &Value, check: bool) -> ResultOf<Value> {
             );
         } else {
             unpack(kind, &record["payload"], &mut settings)?;
+        }
+        if kind == "stock" {
+            settings["sheet_sizing"] = json!("Fixed");
+            settings["sheet_preset"] = json!("Fixed");
+            settings["stock_size_preset"] = json!(id);
         }
         settings[format!("active_{kind}").as_str()] = record["name"].clone();
     }
@@ -800,13 +962,16 @@ fn library_fields(
         );
     }
     if settings.get("active_stock").is_some() {
-        patches.get_mut("sheet_preset").unwrap()["hint"] =
-            json!("Saved stock selected. Choose Custom stock to edit.");
+        patches.get_mut("stock_size_preset").unwrap()["hint"] =
+            json!("Saved stock selected. Choose Manual dimensions to enter a different size.");
     }
     for (field, v) in settings.as_object().unwrap() {
         values[field] = v.clone();
         if field.starts_with("active_")
-            || matches!(field.as_str(), "material_profile" | "sheet_preset")
+            || matches!(
+                field.as_str(),
+                "material_profile" | "sheet_preset" | "stock_size_preset"
+            )
         {
             continue;
         }
@@ -835,6 +1000,7 @@ pub(super) fn cnc_active(values: &Value) -> bool {
 
 fn manufacturing_fields(values: &Value, patches: &mut serde_json::Map<String, Value>) {
     let cnc = cnc_active(values);
+    let tooling = cnc && !folded::active(values);
     patches.insert("laser_cut".into(), json!({"visible":false}));
     if !matches!(
         values["manufacturing_method"].as_str(),
@@ -846,12 +1012,12 @@ fn manufacturing_fields(values: &Value, patches: &mut serde_json::Map<String, Va
         );
     }
     for key in ["cnc_bit_diameter_mm", "cnc_dogbones"] {
-        patches.insert(key.into(), json!({"visible":cnc}));
+        patches.insert(key.into(), json!({"visible":tooling}));
     }
     for key in ["kerf_mm", "compensation_mode"] {
         patches.insert(key.into(), json!({"visible":!cnc}));
     }
-    if cnc && values["cnc_bit_diameter_mm"].as_f64().unwrap_or(0.) <= 0. {
+    if tooling && values["cnc_bit_diameter_mm"].as_f64().unwrap_or(0.) <= 0. {
         patches.entry("cnc_bit_diameter_mm").or_insert(json!({}))["hint"] =
             json!("Enter your CNC bit diameter to preview or run.");
     }
@@ -861,7 +1027,105 @@ fn manufacturing_fields(values: &Value, patches: &mut serde_json::Map<String, Va
     );
 }
 
+fn stock_selected(p: &Value) -> bool {
+    text(p, "fabrication_preset").is_empty() && super::preset(p, "sheet_preset") != "Custom"
+}
+
+fn grain_axis(value: &str) -> &'static str {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "x" | "horizontal" | "along x" => "X",
+        "y" | "vertical" | "along y" => "Y",
+        _ => "",
+    }
+}
+
+fn stock_and_grain_fields(values: &mut Value, patches: &mut serde_json::Map<String, Value>) {
+    let legacy = super::preset(values, "sheet_preset").to_string();
+    if !matches!(legacy.as_str(), "Custom" | "Fixed") {
+        values["sheet_preset"] = json!("Fixed");
+        values["stock_size_preset"] = json!(legacy);
+        values["stock_size_source"] = json!("Preset size");
+        for key in ["sheet_preset", "stock_size_preset", "stock_size_source"] {
+            patches.entry(key).or_insert(json!({}))["value"] = values[key].clone();
+        }
+    }
+    let fixed = stock_selected(values);
+    let locked = !text(values, "fabrication_preset").is_empty();
+    let manual = values["stock_size_source"] == "Manual dimensions";
+    let mut stock_choices = vec![json!("Custom"), json!("Fixed")];
+    if !matches!(legacy.as_str(), "Custom" | "Fixed") {
+        stock_choices.push(json!(legacy));
+    }
+    patches.insert("sheet_preset".into(),json!({"visible":!locked,"choices":stock_choices,"value":values.get("sheet_preset").cloned().unwrap_or(json!("Custom"))}));
+    patches.insert(
+        "stock_size_source".into(),
+        json!({"visible":fixed,"enabled":!locked}),
+    );
+    patches.entry("stock_size_preset").or_insert(json!({}))["visible"] = json!(fixed);
+    patches.entry("stock_size_preset").or_insert(json!({}))["enabled"] =
+        json!(fixed && !manual && !locked);
+    if fixed && !manual {
+        if let Ok((w, h)) = stock_sheet_size(values) {
+            for (key, n) in [("sheet_width_mm", w), ("sheet_height_mm", h)] {
+                values[key] = json!(n);
+                patches.entry(key).or_insert(json!({}))["value"] = json!(n);
+            }
+        }
+    }
+    for key in ["sheet_width_mm", "sheet_height_mm"] {
+        patches.entry(key).or_insert(json!({}))["visible"] = json!(true);
+        patches.entry(key).or_insert(json!({}))["enabled"] = json!(!locked && (!fixed || manual));
+    }
+    if fixed {
+        values["sheet_sizing"] = json!("Fixed");
+    }
+    let sizing = patches.entry("sheet_sizing").or_insert(json!({}));
+    sizing["value"] = values
+        .get("sheet_sizing")
+        .cloned()
+        .unwrap_or(json!("Automatic"));
+    sizing["enabled"] = json!(!fixed && text(values, "fabrication_preset").is_empty());
+    sizing["hint"] = json!(if fixed {
+        "Fixed stock uses Preset size or Manual dimensions. Choose Custom above to allow Automatic sizing."
+    } else {
+        "Automatic may grow custom stock; Fixed keeps its exact dimensions."
+    });
+    let material = text(values, "material_type").trim().to_ascii_lowercase();
+    let joint = text(values, "split_joint");
+    let finger =
+        matches!(joint, "" | "Automatic" | "Finger") || values["split_override"] == "Finger";
+    let show = values["sheet_sizing"] == "Fixed"
+        && values["split_parts"] == true
+        && matches!(material.as_str(), "solid timber" | "timber" | "solid wood")
+        && finger;
+    let grain = patches.entry("grain_direction").or_insert(json!({}));
+    grain["visible"] = json!(show);
+    grain["hint"] = json!(
+        "X/Y are the original section axes, before nesting. Checks timber finger joints only; does not orient stock grain."
+    );
+    let axis = grain_axis(text(values, "grain_direction"));
+    if text(values, "grain_direction") != axis {
+        values["grain_direction"] = json!(axis);
+        grain["value"] = json!(axis);
+    }
+}
+
 pub(super) fn dialog(values: &mut Value, patches: &mut serde_json::Map<String, Value>) -> bool {
+    let db = library();
+    let unavailable = db.is_err();
+    let result = dialog_with_library(values, patches, &db.unwrap_or(json!({"records":[]})));
+    if unavailable {
+        patches.entry("profile_action").or_insert(json!({}))["hint"] =
+            json!("Storage unavailable. Use custom settings for this session.");
+    }
+    result
+}
+
+fn dialog_with_library(
+    values: &mut Value,
+    patches: &mut serde_json::Map<String, Value>,
+    db: &Value,
+) -> bool {
     manufacturing_fields(values, patches);
     let action = text(values, "profile_action").to_string();
     let saving = matches!(action.as_str(), "Save" | "Save and slice");
@@ -933,20 +1197,14 @@ pub(super) fn dialog(values: &mut Value, patches: &mut serde_json::Map<String, V
             }
         ));
     }
-    let db = library().unwrap_or_else(|_| {
-        patches.insert(
-            "profile_action".into(),
-            json!({"hint":"Storage unavailable. Use custom settings for this session."}),
-        );
-        json!({"records":[]})
-    });
     if target {
-        patches.get_mut("profile_target").unwrap()["choices"] = json!(choices(&db, &kind, true));
+        patches.get_mut("profile_target").unwrap()["choices"] = json!(choices(db, &kind, true));
     }
-    if library_fields(&db, values, patches).is_err() {
+    if library_fields(db, values, patches).is_err() {
         patches.get_mut("profile_action").unwrap()["hint"] =
             json!("Choose an available saved profile or reset to custom settings.");
     }
+    stock_and_grain_fields(values, patches);
     !matches!(
         action.as_str(),
         "" | "Use current settings" | "Save and slice" | "Apply"
@@ -975,15 +1233,19 @@ pub(super) fn execute(input: &Value) -> ResultOf<String> {
     if matches!(
         action,
         "" | "Use current settings" | "Save" | "Save and slice"
-    ) && SELECTORS
+    ) && (SELECTORS
         .iter()
         .any(|(key, _)| text(input, key).starts_with("saved:"))
+        || text(input, "sheet_preset").starts_with("saved:"))
     {
         let patch = selected_settings(&library()?, input, true)?;
         resolved
             .as_object_mut()
             .unwrap()
             .extend(patch.as_object().unwrap().clone());
+    }
+    if stock_selected(input) {
+        resolved["sheet_sizing"] = json!("Fixed");
     }
     let p = &resolved;
     let action = text(p, "profile_action");
@@ -1014,6 +1276,9 @@ pub(super) fn execute(input: &Value) -> ResultOf<String> {
                 .as_object_mut()
                 .unwrap()
                 .extend(patch.as_object().unwrap().clone());
+            if kind == "stock" {
+                effective["sheet_sizing"] = json!("Fixed");
+            }
             return run_stack(&effective);
         }
         "List" => {
@@ -1114,7 +1379,486 @@ pub(super) fn execute(input: &Value) -> ResultOf<String> {
 
 #[cfg(test)]
 mod tests {
+    fn condition(rule: &Value, values: &Value) -> bool {
+        if let Some(all) = rule["all"].as_array() {
+            return all.iter().all(|r| condition(r, values));
+        }
+        if let Some(any) = rule["any"].as_array() {
+            return any.iter().any(|r| condition(r, values));
+        }
+        if let Some(not) = rule.get("not") {
+            return !condition(not, values);
+        }
+        if let Some(field) = rule["field"].as_str() {
+            return values.get(field).is_some_and(|v| {
+                rule.get("eq") == Some(v) || rule["in"].as_array().is_some_and(|a| a.contains(v))
+            });
+        }
+        true
+    }
+
+    fn check_menu_contract(values: &Value, patches: &serde_json::Map<String, Value>) {
+        let fields = schema();
+        let mut candidate = values.clone();
+        for (key, patch) in patches {
+            assert!(fields.get(key).is_some(), "undeclared field {key}");
+            for name in patch.as_object().unwrap().keys() {
+                assert!(
+                    matches!(
+                        name.as_str(),
+                        "visible" | "enabled" | "choices" | "default" | "value" | "hint"
+                    ),
+                    "invalid patch key {key}.{name}"
+                );
+            }
+            if let Some(value) = patch.get("value").or_else(|| patch.get("default")) {
+                candidate[key] = value.clone();
+            }
+            if let Some(hint) = patch["hint"].as_str() {
+                assert!(
+                    hint.len() <= 1024 && !hint.chars().any(char::is_control),
+                    "invalid hint {key}"
+                );
+            }
+            if let Some(choices) = patch["choices"].as_array() {
+                let listed = fields[key]["x-solidcraft-choices"] == "hook";
+                let mut next = 0;
+                for choice in choices {
+                    let value = choice.get("const").unwrap_or(choice);
+                    if listed {
+                        assert!(value.is_string(), "non-string listed choice {key}");
+                    } else {
+                        let options = fields[key]["oneOf"].as_array().unwrap_or_else(|| {
+                            panic!("{key}: hook choices require schema oneOf, not enum")
+                        });
+                        let index = options
+                            .iter()
+                            .enumerate()
+                            .skip(next)
+                            .find(|(_, o)| o["const"] == *value)
+                            .map(|(i, _)| i)
+                            .unwrap_or_else(|| panic!("{key}: choices must be an ordered subset"));
+                        next = index + 1;
+                    }
+                }
+            }
+        }
+        for (key, patch) in patches {
+            for (p, s) in [
+                ("visible", "x-solidcraft-visible-when"),
+                ("enabled", "x-solidcraft-enabled-when"),
+            ] {
+                assert!(
+                    patch[p] != true || fields[key].get(s).is_none_or(|r| condition(r, &candidate)),
+                    "{key}: hook relaxes {s}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn complete_menu_patch_contract_across_modes_and_manufacturing_methods() {
+        for mode in ["Stacked / Interlocked", "Radial", "Curved", "Folded panels"] {
+            for method in ["Laser-Cut", "CNC"] {
+                for stock in ["Custom", "Fixed", "600 × 400 mm"] {
+                    for source in ["Preset size", "Manual dimensions"] {
+                        let mut p = defaults(&schema());
+                        p["slice_mode"] = json!(mode);
+                        p["manufacturing_method"] = json!(method);
+                        p["sheet_preset"] = json!(stock);
+                        p["stock_size_source"] = json!(source);
+                        let mut patches = serde_json::Map::new();
+                        regeneration::defaults(&mut patches);
+                        dialog_with_library(&mut p, &mut patches, &json!({"records":[]}));
+                        slice_mode_dialog(&mut p, &mut patches);
+                        check_menu_contract(&p, &patches);
+                        for key in [
+                            "folded_state",
+                            "slice_mode_state",
+                            "spacing_auto_reference_mm",
+                            "set2_spacing_auto_reference_mm",
+                            "laser_cut",
+                            "review_revision",
+                            "replace_revision",
+                        ] {
+                            assert_eq!(
+                                patches[key]["visible"], false,
+                                "{mode}/{method}: internal {key}"
+                            );
+                        }
+                        let tooling = method == "CNC" && mode != "Folded panels";
+                        assert_eq!(patches["cnc_bit_diameter_mm"]["visible"], tooling);
+                        assert_eq!(patches["cnc_dogbones"]["visible"], tooling);
+                        assert_eq!(patches["kerf_mm"]["visible"], method == "Laser-Cut");
+                    }
+                }
+            }
+        }
+        assert_eq!(schema()["manufacturing_method"]["default"], "Laser-Cut");
+        assert!(schema()["sheet_sizing"]["oneOf"].is_array());
+        assert!(!condition(
+            &schema()["repair_limit_mm"]["x-solidcraft-visible-when"],
+            &json!({"slice_mode":"Folded panels"})
+        ));
+    }
+    #[test]
+    fn fixed_size_source_switches_controls_and_ignores_inactive_values() {
+        let mut p = defaults(&schema());
+        p["sheet_preset"] = json!("Fixed");
+        p["stock_size_source"] = json!("Preset size");
+        p["stock_size_preset"] = json!("600 × 400 mm");
+        p["sheet_width_mm"] = json!(80);
+        p["sheet_height_mm"] = json!(90);
+        let mut patches = serde_json::Map::new();
+        library_fields(&json!({"records":[]}), &mut p, &mut patches).unwrap();
+        stock_and_grain_fields(&mut p, &mut patches);
+        assert_eq!(
+            patches["sheet_preset"]["choices"],
+            json!(["Custom", "Fixed"])
+        );
+        assert_eq!(
+            patches["stock_size_preset"]["choices"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        assert_eq!(patches["stock_size_preset"]["enabled"], true);
+        assert_eq!(patches["sheet_width_mm"]["enabled"], false);
+        assert_eq!(stock_sheet_size(&p).unwrap(), (600., 400.));
+        p["stock_size_source"] = json!("Manual dimensions");
+        p["sheet_width_mm"] = json!(80);
+        p["sheet_height_mm"] = json!(90);
+        p["stock_size_preset"] = json!("saved:missing");
+        stock_and_grain_fields(&mut p, &mut patches);
+        assert_eq!(patches["stock_size_preset"]["enabled"], false);
+        assert_eq!(patches["sheet_width_mm"]["enabled"], true);
+        assert_eq!(patches["sheet_height_mm"]["visible"], true);
+        assert_eq!(stock_sheet_size(&p).unwrap(), (80., 90.));
+        assert_eq!(
+            selected_settings(&json!({"records":[]}), &p, true).unwrap(),
+            json!({})
+        );
+        p["sheet_preset"] = json!("Custom");
+        p["sheet_sizing"] = json!("Automatic");
+        stock_and_grain_fields(&mut p, &mut patches);
+        assert_eq!(patches["stock_size_source"]["visible"], false);
+        assert_eq!(patches["stock_size_preset"]["visible"], false);
+        assert_eq!(patches["sheet_sizing"]["enabled"], true);
+        assert_eq!(stock_sheet_size(&p).unwrap(), (80., 90.));
+    }
+
+    #[test]
+    fn saved_size_resolves_only_in_fixed_preset_source() {
+        let mut source = defaults(&schema());
+        source["sheet_width_mm"] = json!(300);
+        source["sheet_height_mm"] = json!(200);
+        let mut db = json!({"next":1,"records":[]});
+        store(
+            &mut db,
+            &source,
+            "stock",
+            "Sheet",
+            snapshot("stock", &source).unwrap(),
+        )
+        .unwrap();
+        let p = json!({"sheet_preset":"Fixed","stock_size_source":"Preset size","stock_size_preset":"saved:1"});
+        let resolved = selected_settings(&db, &p, true).unwrap();
+        assert_eq!(resolved["sheet_sizing"], "Fixed");
+        assert_eq!(stock_sheet_size(&resolved).unwrap(), (300., 200.));
+        let mut form = p.clone();
+        let mut patches = serde_json::Map::new();
+        library_fields(&db, &mut form, &mut patches).unwrap();
+        stock_and_grain_fields(&mut form, &mut patches);
+        assert_eq!(form["sheet_preset"], "Fixed");
+        assert_eq!(form["stock_size_preset"], "saved:1");
+        assert_eq!(form["sheet_width_mm"], 300.);
+        assert_eq!(stock_sheet_size(&form).unwrap(), (300., 200.));
+        assert_eq!(patches["sheet_width_mm"]["enabled"], false);
+        let mut execution = p.clone();
+        execution
+            .as_object_mut()
+            .unwrap()
+            .extend(resolved.as_object().unwrap().clone());
+        let design = json!({"units":"mm","revision":1,"name":"Stock controls"});
+        assert_eq!(
+            job_revision(&design, &json!({"name":"Box"}), &form).unwrap(),
+            job_revision(&design, &json!({"name":"Box"}), &execution).unwrap()
+        );
+        let stock = snapshot("stock", &resolved).unwrap();
+        assert_eq!(validate("stock", &stock).unwrap()["sheet_width_mm"], 300.);
+    }
+    #[test]
+    fn stock_presets_lock_fixed_and_custom_keeps_both_choices() {
+        let mut p = json!({"sheet_preset":"400 × 400 mm","sheet_sizing":"Automatic"});
+        let mut patches = serde_json::Map::new();
+        stock_and_grain_fields(&mut p, &mut patches);
+        assert_eq!(p["sheet_sizing"], "Fixed");
+        assert_eq!(patches["sheet_sizing"]["enabled"], false);
+        assert!(patches["sheet_sizing"].get("choices").is_none());
+        p["sheet_preset"] = json!("Custom");
+        p["sheet_sizing"] = json!("Automatic");
+        stock_and_grain_fields(&mut p, &mut patches);
+        assert_eq!(p["sheet_sizing"], "Automatic");
+        assert_eq!(patches["sheet_sizing"]["enabled"], true);
+        assert!(patches["sheet_sizing"].get("choices").is_none());
+    }
+
+    #[test]
+    fn saved_stock_auto_is_fixed_when_selected_but_custom_snapshot_is_preserved() {
+        let p = defaults(&schema());
+        let mut db = json!({"next":1,"records":[]});
+        store(
+            &mut db,
+            &p,
+            "stock",
+            "Sheet",
+            snapshot("stock", &p).unwrap(),
+        )
+        .unwrap();
+        for check in [false, true] {
+            let selected =
+                selected_settings(&db, &json!({"sheet_preset":"saved:1"}), check).unwrap();
+            assert_eq!(selected["sheet_sizing"], "Fixed");
+            assert_eq!(selected["sheet_preset"], "Fixed");
+            assert_eq!(selected["stock_size_preset"], "saved:1");
+        }
+        assert_eq!(db["records"][0]["payload"]["sizing"], "Automatic");
+        assert_eq!(
+            validate("stock", &db["records"][0]["payload"]).unwrap()["sheet_sizing"],
+            "Automatic"
+        );
+    }
+
+    #[test]
+    fn grain_selector_is_limited_to_possible_timber_finger_splits() {
+        for (material, joint, over, split, sizing, show) in [
+            ("Solid timber", "Automatic", "Use job", true, "Fixed", true),
+            ("Solid wood", "Finger", "Use job", true, "Fixed", true),
+            ("Timber", "Butt", "Finger", true, "Fixed", true),
+            ("Plywood", "Finger", "Use job", true, "Fixed", false),
+            ("Solid timber", "Butt", "Use job", true, "Fixed", false),
+            ("Solid timber", "Puzzle", "Use job", true, "Fixed", false),
+            ("Solid timber", "Finger", "Use job", false, "Fixed", false),
+            (
+                "Solid timber",
+                "Finger",
+                "Use job",
+                true,
+                "Automatic",
+                false,
+            ),
+        ] {
+            let mut p = json!({"material_type":material,"split_joint":joint,"split_override":over,"split_parts":split,"sheet_sizing":sizing,"grain_direction":"along y"});
+            let mut patches = serde_json::Map::new();
+            stock_and_grain_fields(&mut p, &mut patches);
+            assert_eq!(patches["grain_direction"]["visible"], show);
+            assert_eq!(p["grain_direction"], "Y");
+        }
+        let mut payload = snapshot("material", &defaults(&schema())).unwrap();
+        payload["grainDirection"] = json!("horizontal");
+        assert_eq!(
+            validate("material", &payload).unwrap()["grain_direction"],
+            "X"
+        );
+    }
+    #[test]
+    fn pitch_and_count_visibility_follow_each_sets_placement_mode() {
+        let mut p = defaults(&schema());
+        p["set2_enabled"] = json!(true);
+        p["distribution"] = json!("spacing");
+        p["set2_distribution"] = json!("count");
+        let mut patches = serde_json::Map::new();
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(patches["slice_count"]["visible"], false);
+        assert_eq!(patches["spacing_mm"]["visible"], true);
+        assert_eq!(patches["set2_slice_count"]["visible"], true);
+        assert_eq!(patches["set2_spacing_mm"]["visible"], false);
+        assert_eq!(patches["stacked_height"]["visible"], false);
+        assert!(inactive_slice_field("slice_count", &p));
+        assert!(inactive_slice_field("set2_spacing_mm", &p));
+        p["set2_enabled"] = json!(false);
+        p["positioning_outlines"] = json!(true);
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(patches["stacked_height"]["visible"], true);
+        assert_eq!(patches["positioning_underside"]["visible"], true);
+        p["positioning_underside"] = json!(true);
+        let saved = snapshot("preset", &p).unwrap();
+        let mut loaded = json!({});
+        unpack("preset", &saved, &mut loaded).unwrap();
+        assert_eq!(loaded["positioning_underside"], true);
+        let mut legacy = saved;
+        legacy["sliceSets"]
+            .as_object_mut()
+            .unwrap()
+            .remove("positioning_underside");
+        unpack("preset", &legacy, &mut loaded).unwrap();
+        assert_eq!(loaded["positioning_underside"], false);
+    }
     use super::*;
+
+    #[test]
+    fn positioning_preset_round_trip_and_legacy_default_off() {
+        let mut p = defaults(&schema());
+        p["positioning_outlines"] = json!(true);
+        let mut data = snapshot("preset", &p).unwrap();
+        assert_eq!(
+            validate("preset", &data).unwrap()["positioning_outlines"],
+            true
+        );
+        data["sliceSets"]
+            .as_object_mut()
+            .unwrap()
+            .remove("positioning_outlines");
+        assert_eq!(
+            validate("preset", &data).unwrap()["positioning_outlines"],
+            false
+        );
+        for mode in ["Stacked / Interlocked", "Radial", "Curved", "Folded panels"] {
+            p["slice_mode"] = json!(mode);
+            let mut patches = serde_json::Map::new();
+            slice_mode_dialog(&mut p, &mut patches);
+            assert_eq!(
+                patches["positioning_outlines"]["visible"],
+                mode == "Stacked / Interlocked"
+            );
+        }
+        p["slice_mode"] = json!("Stacked / Interlocked");
+        p["set2_enabled"] = json!(true);
+        let mut patches = serde_json::Map::new();
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(patches["positioning_outlines"]["visible"], false);
+    }
+
+    #[test]
+    fn mode_visibility_hides_other_families_and_internal_fields() {
+        for mode in ["Stacked / Interlocked", "Radial", "Curved", "Folded panels"] {
+            let mut p = defaults(&schema());
+            p["slice_mode"] = json!(mode);
+            let mut patches = serde_json::Map::new();
+            slice_mode_dialog(&mut p, &mut patches);
+            for (fields, owner) in [
+                (radial::FIELDS, "Radial"),
+                (curved::FIELDS, "Curved"),
+                (folded::FIELDS, "Folded panels"),
+            ] {
+                for &key in fields {
+                    if key != "folded_state" {
+                        assert_eq!(patches[key]["visible"], mode == owner, "{mode}: {key}");
+                        assert!(schema()[key].get("x-solidcraft-visible-when").is_some());
+                    }
+                }
+            }
+            for key in SET_B.iter().copied().chain([
+                "rod_diameter_mm",
+                "slice_mode_state",
+                "folded_state",
+                "spacing_auto_reference_mm",
+                "set2_spacing_auto_reference_mm",
+            ]) {
+                assert_eq!(patches[key]["visible"], false, "{mode}: {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn folded_reset_keeps_selection_arrays_valid_and_defaults_thin_stock() {
+        let mut p = defaults(&schema());
+        p["slice_mode"] = json!("Folded panels");
+        p["reset_slice_mode"] = json!(true);
+        let mut patches = serde_json::Map::new();
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["folded_cad_edges"], json!([]));
+        assert_eq!(patches["folded_cad_edges"]["value"], json!([]));
+        assert_eq!(p["material_profile"], "Custom");
+        assert_eq!(p["material_thickness_mm"], 0.2);
+        p["slice_mode_state"] = patches["slice_mode_state"]["value"].clone();
+        p["folded_cut_edges"] = json!("E03");
+        p["material_thickness_mm"] = json!(0.3);
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["folded_cut_edges"], "E03");
+        assert_eq!(p["material_thickness_mm"], 0.3);
+        p["slice_mode_state"] = patches["slice_mode_state"]["value"].clone();
+        p["reset_slice_mode"] = json!(false);
+        p["slice_mode"] = json!("Radial");
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["material_thickness_mm"], 3.0);
+        p["slice_mode_state"] = patches["slice_mode_state"]["value"].clone();
+        p["slice_mode"] = json!("Folded panels");
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["material_thickness_mm"], 0.2);
+        assert_eq!(
+            material_thickness(&json!({"slice_mode":"Folded panels"})).unwrap(),
+            0.2
+        );
+    }
+
+    #[test]
+    fn folded_preset_round_trip_excludes_source_bound_seams() {
+        let mut p = defaults(&schema());
+        p["slice_mode"] = json!("Folded panels");
+        p["folded_tab_width_mm"] = json!(16);
+        p["folded_tab_depth_mm"] = json!(4);
+        p["folded_tab_taper_mm"] = json!(3);
+        p["folded_cut_edges"] = json!("E03,E05");
+        p["folded_state"] = json!("source-bound overrides");
+        p["folded_edge"] = json!("E03");
+        let data = snapshot("preset", &p).unwrap();
+        let decoded = decode(
+            &serde_json::to_vec(
+                &json!({"kind":"preset","name":"Folded","version":4,"payload":data}),
+            )
+            .unwrap(),
+            "preset",
+        )
+        .unwrap();
+        let patch = validate("preset", &decoded["payload"]).unwrap();
+        assert_eq!(patch["slice_mode"], "Folded panels");
+        for &key in folded::SETTINGS {
+            assert_eq!(patch[key], p[key]);
+        }
+        for key in [
+            "folded_state",
+            "folded_cut_edges",
+            "folded_cad_edges",
+            "slice_count",
+            "radial_count",
+            "curved_spine",
+        ] {
+            assert!(patch.get(key).is_none());
+        }
+        assert_eq!(patch["folded_edge"], "");
+        let mut invalid = data.clone();
+        invalid["folded"]["folded_state"] = json!("cannot transfer source references");
+        assert!(validate("preset", &invalid).is_err());
+    }
+
+    #[test]
+    fn folded_mode_round_trip_and_reset_preserve_other_modes() {
+        let mut p = defaults(&schema());
+        p["slice_count"] = json!(11);
+        p["radial_count"] = json!(9);
+        p["curved_count"] = json!(7);
+        p["slice_mode"] = json!("Folded panels");
+        p["folded_tab_depth_mm"] = json!(4);
+        p["folded_cut_edges"] = json!("E03");
+        let mut patches = serde_json::Map::new();
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(patches["slice_count"]["visible"], false);
+        assert_eq!(patches["folded_tab_depth_mm"]["visible"], true);
+        p["slice_mode"] = json!("Stacked / Interlocked");
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["slice_count"], 11);
+        assert_eq!(p["folded_tab_depth_mm"], 4);
+        p["slice_mode"] = json!("Folded panels");
+        p["reset_slice_mode"] = json!(true);
+        slice_mode_dialog(&mut p, &mut patches);
+        assert_eq!(p["folded_tab_depth_mm"], 6);
+        assert_eq!(p["folded_cut_edges"], "Automatic");
+        assert_eq!(p["slice_count"], 11);
+        assert_eq!(p["radial_count"], 9);
+        assert_eq!(p["curved_count"], 7);
+    }
 
     #[test]
     fn curved_preset_round_trip_preserves_settings_without_document_references() {
@@ -1207,7 +1951,8 @@ mod tests {
         p["set2_enabled"] = json!(false);
         slice_mode_dialog(&mut p, &mut patches);
         assert_eq!(p["slice_count"], 7);
-        assert_eq!(patches["slice_count"]["visible"], true);
+        assert_eq!(patches["slice_count"]["visible"], false);
+        assert_eq!(patches["spacing_mm"]["visible"], true);
     }
     #[test]
     fn v4_restart_and_transfer() {

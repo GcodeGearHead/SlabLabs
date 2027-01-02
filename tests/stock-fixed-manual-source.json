@@ -1,0 +1,28 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 1,
+    "sheet_width_mm": 120,
+    "sheet_height_mm": 80,
+    "sheet_margin_mm": 5,
+    "sheet_sizing": "Fixed",
+    "rotation_z_deg": 0,
+    "rotation_x_deg": 90,
+    "sheet_preset": "Fixed",
+    "stock_size_source": "Manual dimensions",
+    "stock_size_preset": "1220 \u00d7 2440 mm"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "sheet_sizing": "Fixed",
+        "sheet_size_mm": [
+          120,
+          80
+        ]
+      }
+    }
+  }
+}

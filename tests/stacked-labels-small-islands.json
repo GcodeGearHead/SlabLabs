@@ -1,0 +1,64 @@
+{
+  "entry": "stack",
+  "design": "stacked-labels-small-islands.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 20,
+    "rotation_x_deg": 0,
+    "rotation_y_deg": 0,
+    "rotation_z_deg": 90,
+    "material_profile": "Custom",
+    "material_thickness_mm": 3,
+    "kerf_mm": 0,
+    "fit_tolerance_mm": 0,
+    "sheet_preset": "Custom",
+    "sheet_sizing": "Fixed",
+    "sheet_width_mm": 400,
+    "sheet_height_mm": 400,
+    "export_individual": true,
+    "export_preview_svg": true,
+    "export_pdf": true,
+    "export_eps": true,
+    "create_editable_layout": true,
+    "file_prefix": "labels",
+    "acknowledge_warnings": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part_labels": [
+          "A-1",
+          "A-2",
+          "A-3",
+          "A-4",
+          "A-5",
+          "A-6",
+          "A-7",
+          "A-8",
+          "A-9",
+          "A-10",
+          "A-11.1",
+          "A-11.2",
+          "A-12.1",
+          "A-12.2",
+          "A-13.1",
+          "A-13.2",
+          "A-14.1",
+          "A-14.2",
+          "A-15.1",
+          "A-15.2",
+          "A-16.1",
+          "A-16.2",
+          "A-17.1",
+          "A-17.2",
+          "A-18.1",
+          "A-18.2",
+          "A-19.1",
+          "A-19.2",
+          "A-20.1",
+          "A-20.2"
+        ]
+      }
+    }
+  }
+}

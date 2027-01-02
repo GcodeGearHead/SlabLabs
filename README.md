@@ -4,11 +4,13 @@
 
 # SlabLabs
 
-**Stacked and interlocked slicing for SolidCraft**
+**Turn 3D models into parts you can cut, stack, slot and fold.**
 
 </div>
 
-SlabLabs brings stacked and interlocked slicing from Autodesk 123D Make to SolidCraft. It turns a solid or mesh into flat parts for fabrication.
+SlabLabs brings your SolidCraft models onto the workbench. Build layered sculptures from stacked slices, create interlocking rib structures, or unfold faceted forms into panels you can fold and glue.
+
+Explore the construction in SolidCraft before committing to material. Preview the assembly, arrange labelled parts on your stock, and create editable cutting layouts for laser and CNC projects. Positioning guides help you place stacked layers, while numbered parts and printable assembly instructions help you put everything together.
 
 ## How to use SlabLabs
 
@@ -16,16 +18,11 @@ Start with the **[How To Manual](HOW_TO.md)**. It walks through the first run, [
 
 ## Project status
 
-**SlabLabs 1.0.0** is ready for release review. It adds CNC bit checks and corner reliefs to the existing slicing modes. Use the latest SolidCraft release. See the [manual](HOW_TO.md) and [release notes](RELEASE_NOTES.md).
+**SlabLabs 1.0.1** adds Folded panels, stacked positioning and optional underside guides, finer pitch controls, clearer stock and manufacturing menus, and exact-plane Radial section recovery. See the [release notes](RELEASE_NOTES.md) for the changes and [release checklist](tests/release-evidence.md) for verification and remaining checks.
 
-- Choose [Fixed or Automatic sheet sizing](HOW_TO.md#choose-sheet-sizing) under **Manufacturing**. Fixed keeps the dimensions you enter. Automatic tries permitted rotations before enlarging the sheet.
-- Reuse [materials, stock and fabrication presets](Functionality.md#saved-profiles). Save a profile in SolidCraft or export a separate JSON file.
-- [Regenerate manually](HOW_TO.md#regenerate-after-a-change). Generate as new hides the previous verified components. Replacing them requires confirmation.
-- [Review exports](Functionality.md#export-review) before writing files. Critical errors block output. Acknowledgement applies only to the reviewed revision.
+Verified on SolidCraft 0.80.0. SolidCraft 0.81.0 is the latest published host and has not yet been tested here. Folded unfolding is nominal: it does not compensate thickness or simulate folding motion. Physical fit, engraving registration and strength checks remain pending.
 
-Enable **Assembly → Check insertion paths** to check straight paths without exporting a guide. Printable guides include the check automatically. The package requests up to 5,000 host calls per invocation. [Desktop assembly checks](tests/follow-assembly-steps.md) passed on 0.6.39. Physical dry fits remain open.
-
-[Functionality guide](Functionality.md) · [Roadmap](ROADMAP.md) · [Regression cases](tests/README.md) · [Support](SUPPORT.md)
+[How To Manual](HOW_TO.md) · [Roadmap](ROADMAP.md) · [Regression cases](tests/README.md) · [Support](SUPPORT.md)
 
 ## Download and install
 
@@ -39,19 +36,20 @@ Use the latest SolidCraft release. When upgrading, install the new ZIP in SolidC
 
 - Slice a model into a single stack with optional dowels or two interlocking sets with half-lap joints.
 - Build Radial ribs or Spline slices with optional slotted supports.
+- Unfold up to 128 simple planar panels, including open manifold shells and intentional separate pieces. Keep mountain, valley and tab folds out of cuts. Nominal unfolding does not compensate thickness or prove folding motion.
 - Choose **Laser-Cut** or **CNC**. CNC checks slot widths against the bit diameter and can add dogbones to interlocking slots. [CNC setup](HOW_TO.md#prepare-interlocking-slices-for-cnc)
 - Preview the parts, check for assembly issues, and generate the sliced model in SolidCraft.
 - Nest the parts on stock sheets and create editable cut sketches in SolidCraft. Optionally write DXF, SVG, PDF, or EPS files.
 
-[Read the full functionality guide](Functionality.md).
+[Follow the How To Manual](HOW_TO.md).
 
 ## Use the plugin
 
 1. Open **SlabLabs** and choose the body in **Setup**. Adjust **Final model size** in the same section if needed.
-2. Set count or spacing under **The Slabs**. In **Stacked / Interlocked**, choose dowel holes or a second slice direction directly below **Slice mode**. Turn off the active option to switch to the other. Choose the manufacturing method, stock and fit settings under **Manufacturing**. If Run stops, scroll to the top of the dialog to read the error.
-3. Under **Assembly**, increase **Assembly preview step** to reveal parts in order. Set it to **0** for the whole model. Select **Printable assembly guide** and check Messages. If only warnings remain, review them and tick **I acknowledge these warnings** under **Export**. Click **Run**. Open `<prefix>-assembly.html` in the exports folder to follow the [illustrated checklist](Functionality.md#printable-assembly-guide) or print it to PDF.
-4. Run hides the source body. Toggle its visibility in the Browser to restore it. If a guide step says **Stop**, review the [insertion checks](Functionality.md#insertion-path-checks). Critical errors block every file, including the guide.
-5. To edit the generated sheets, expand **Nested Sheet DXF** in the Browser. Edit a **Sheet … Cut** sketch and use **Save As DXF**. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft)
+2. Choose **Pitch** or **Number of layers** under **The Slabs → Layer placement**. Pitch defaults to stock thickness, with 0.01 mm adjustments. In **Stacked / Interlocked**, choose dowel holes or a second slice direction directly below **Slice mode**. Turn off the active option to switch to the other. Choose the manufacturing method, stock and fit settings under **Manufacturing**. If Run stops, scroll to the top of the dialog to read the error.
+3. Under **Assembly**, increase **Assembly preview step** to reveal parts in order. Set it to **0** for the whole model. Select **Printable assembly guide** and check Messages. If only warnings remain, review them and tick **I acknowledge these warnings** under **Export**. Click **Run**. Open `<prefix>-assembly.html` in the exports folder to follow the [illustrated checklist](HOW_TO.md#printable-assembly-guide) or print it to PDF.
+4. Run hides the source body. Toggle its visibility in the Browser to restore it. If a guide step says **Stop**, review the [insertion checks](HOW_TO.md#insertion-path-checks). Critical errors block every file, including the guide.
+5. To edit the generated sheets, expand **Nested Sheet DXF** in the Browser. Edit a **Sheet … Cut** sketch and use **Export DXF…**. [Editable sheet workflow](HOW_TO.md#editable-sheets-in-solidcraft)
 
 ## Build from source
 
@@ -96,3 +94,5 @@ The [regression cases](tests/README.md) include both slice directions, coinciden
 ## Test model attribution
 
 `assets/test_files/Low_Poly_Cat.stl` is a noncommercial test/reference model under CC BY-NC 4.0. See its [attribution and license details](assets/test_files/README.md). It is not covered by the repository's MIT license and is not included in the plugin ZIP.
+
+The Phase 17 octahedron, valley, invalid-topology and stacked-guide/label fixtures are original regression geometry. The regular dodecahedron is the maintainer's mathematical reference model used for the Radial repair. These fixtures are included under the repository's MIT license and are excluded from the plugin ZIP.

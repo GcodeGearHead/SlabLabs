@@ -1,3 +1,21 @@
+# SlabLabs 1.0.1
+
+### Changes since v1.0.0
+
+- **Folded panels:** unfold planar CAD or faceted manifold meshes, including open shells and separate nets. Inspect seams visually, choose Cut/Fold/Automatic, move tabs between faces or turn them off. Separate cut, mountain, valley and tab-fold roles stay editable; numbered guides match the preview. Folded mode starts with 0.2 mm material. Nominal unfolding does not compensate thickness or simulate folding motion.
+- **Stacked assembly aids:** optional dashed `POSITIONING` engraving shows the next layer's footprint. Optional mirrored underside files help align an overhanging upper layer after a registered sheet flip. Pitch defaults to material thickness, adjusts by 0.01 mm and shows assembled height excluding glue. Inactive count/pitch controls are hidden; labels fit small parts.
+- **Clearer setup:** Custom/Fixed stock with Preset size/Manual dimensions, greyed inactive inputs, material/split explanations and a conditional X/Y timber-grain selector. Laser-Cut is the default; CNC and slice-mode controls appear only where relevant. Run and Exit remain separate.
+- **Radial reliability:** recover edge-aligned planar CAD sections at the exact requested rib angle and axis. Invalid or curved boundaries retain a clear blocking error.
+- **Documentation:** a new introduction, one consolidated How To Manual, updated roadmap and evidence-based release checklist replace the duplicate functionality guide.
+
+### Install and verify
+
+Install the attached **slablabs.zip** through SolidCraft's plugin installer and review its permissions. Set the host-call ceiling to at least 5,000. See the [manual](HOW_TO.md) and [release evidence](tests/release-evidence.md).
+
+Verified on installed SolidCraft 0.80.0: **132 Rust tests and all 160 packaged native cases passed**, with zero native failures/skips. Independent geometry, scale, export, positioning and exact-plane recovery checks also passed. The latest published SolidCraft, 0.81.0, has not yet been verified here. Physical Radial/Spline dry fits, CNC scrap cutting, Folded fold/glue and positioning/underside registration remain pending. Desktop scale/mode and remaining stacked/CAM checks are listed in the release evidence. SVG remains a layout preview; Angled sections and production SVG remain planned.
+
+---
+
 # SlabLabs 1.0.0
 
 ### Changes since v0.6.59
@@ -88,7 +106,7 @@ Included in 0.6.52. With Fixed selected, check the estimate under **Sheet edge m
 
 | Workflow | What changed |
 | --- | --- |
-| [Export review](Functionality.md#export-review) | Critical findings block file output. A checkbox acknowledges warnings for the current revision. Changing the job can require a new review. |
+| [Export review](HOW_TO.md#export-review) | Critical findings block file output. A checkbox acknowledges warnings for the current revision. Changing the job can require a new review. |
 | [Profiles](HOW_TO.md#what-do-you-want-to-save) | Select saved material, stock or a full fabrication preset in Manufacturing. Save and manage records separately from slicing. Import and export JSON through approved folders. |
 | [Regeneration](HOW_TO.md#regenerate-after-a-change) | Generate as new hides the previous verified output and layout. Confirm replacement to discard the tracked pair. The dialog can show stale settings and edited output together. Large designs defer detailed checks to reduce dialog work. |
 | [Sheet sizing](HOW_TO.md#choose-sheet-sizing) | Fixed rejects parts that cannot fit. Automatic checks both rotation permissions before growing either dimension. Custom dimensions can be smaller than 400 mm. |
@@ -158,4 +176,4 @@ The maintainer passed stacked, interlocked and blocked-path desktop checks
 on 0.6.39. Physical dry fits, including fixture and dowel interference,
 remain unverified. Review insertion warnings before fabrication. SVG
 remains preview-only. Revision-bound export approvals are future work.
-See the [roadmap](ROADMAP.md) and [operating limits](Functionality.md#current-limits).
+See the [roadmap](ROADMAP.md) and [operating limits](HOW_TO.md#current-limits).

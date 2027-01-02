@@ -50,6 +50,7 @@ impl Plan {
                 .or_else(|| {
                     [3., 2., 1.5, 1., 0.75]
                         .into_iter()
+                        .map(|h: f64| h.min(preferred_label_height(shape)))
                         .find(|&h| label_fits(&piece.label, center, h, shape))
                         .map(|h| (center, h))
                 })

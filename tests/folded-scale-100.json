@@ -1,0 +1,42 @@
+{
+  "entry": "stack",
+  "design": "folded-scale-100.sc",
+  "params": {
+    "slice_mode": "Folded panels",
+    "material_profile": "Custom",
+    "material_thickness_mm": 0.2,
+    "sheet_preset": "Custom",
+    "sheet_sizing": "Fixed",
+    "sheet_width_mm": 120,
+    "sheet_height_mm": 120,
+    "sheet_margin_mm": 5,
+    "kerf_mm": 0,
+    "fit_tolerance_mm": 0,
+    "stock_rotation": false,
+    "material_rotation": false,
+    "folded_cut_edges": "Automatic",
+    "export_individual": true,
+    "export_combined": true,
+    "export_zip": true,
+    "export_pdf": true,
+    "export_eps": true,
+    "export_preview_svg": true,
+    "create_editable_layout": true,
+    "export_assembly": true,
+    "acknowledge_warnings": true,
+    "file_prefix": "scale"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "panel_count": 1,
+        "net_count": 1,
+        "fold_count": 0,
+        "tabs": 0,
+        "export_review": {
+          "status": "approved"
+        }
+      }
+    }
+  }
+}

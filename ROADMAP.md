@@ -1,8 +1,12 @@
 # Roadmap
 
-## Available in 1.0.0
+## Available in 1.0.1
 
-The [1.0.0 package](dist/slablabs.zip) adds CNC bit checks and corner reliefs, native Spline paths with automatic orientation, and faster assembly previews. Desktop checks passed. The CNC scrap cut and Radial and Spline physical dry fits remain pending.
+SlabLabs 1.0.1 adds nominal Folded panels for planar CAD and faceted manifold meshes, including open shells and deliberate multiple nets. Seam/tab editing, labelled layouts and separate fold roles are included. The 200 mm octahedron desktop preview, Run/Cancel, seam/tab edits, warning acknowledgement and guide checks passed. Desktop 100 mm scale/mode restoration and physical fold/glue trials remain pending.
+
+Stacked slices gain dashed top positioning outlines, optional mirrored underside files, stock-based pitch with 0.01 mm adjustments, assembled height and proportionate labels. Stock controls distinguish Custom/Fixed and Preset size/Manual dimensions. Menus show mode/method-relevant controls, default to Laser-Cut and explain reset and material limits. Radial CAD recovery retains the exact requested angle and axis.
+
+See the [1.0.1 release notes](RELEASE_NOTES.md), [manual](HOW_TO.md) and [release checklist](tests/release-evidence.md). Digital checks target installed SolidCraft 0.80.0; the latest published host, 0.81.0, is unverified. All physical checks remain pending.
 
 ### Export repairs
 
@@ -11,11 +15,13 @@ These repairs cover the angled Cat and concave spline cases found in 0.6.58.
 - [x] **Angled Cat sections** — Implemented closed-path recovery and verified all three fixtures on SolidCraft CLI 0.76.0. Both single-set cases exported 25 parts with matching DXF and PDF paths. Set 2 verified 55 editable layout parts including B-4.3. Critical interlock findings withheld files. On CLI 0.75.0 the published package reproduced the A-4.4 failure and the rebuilt package exported all five A-4 islands as closed DXF and PDF paths.
 - [x] **Spline conversion** — The local build flattens supported control splines within 0.005 mm and recovers ambiguous hollow sections from the source shell. All five concave fixtures passed DXF/PDF closure, dimension and inventory checks on CLI 0.76.0. Unsupported geometry still blocks output.
 
-See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
+See the [How To Manual](HOW_TO.md) for the controls, output formats, and [current limits](HOW_TO.md#current-limits).
 
 ## Next Planned Feature Timeline
 
-- **Folded panels (Spec Kit Phase 17)** is on hold. [CNC desktop and scrap-cut checks](tests/cnc-slot-relief.md)
+- Resume Folded desktop 100 mm scale, profile and mode-restoration checks, then record fold/glue trials. Keep Radial/Spline dry fits and the CNC scrap cut pending.
+- Finish stacked label, pitch/height, top/underside desktop checks and CAM flip review, plus manual fixed-size Run and saved-stock checks. Verify on SolidCraft 0.81.0 after the owner updates the host.
+- Continue with Angled sections (Phase 18), production SVG (Phase 19), then six-mode parity and usability/performance review (Phase 20). These remain planned.
 
 > [!NOTE]
 > The completed items below track package manifests and matching implementations. Keep the package, README, and this roadmap in sync for each release.
@@ -50,8 +56,10 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 #### Phase 3 — Slice controls
 
-- [x] Configure count/spacing and Euler rotation independently for two slice sets; the second set is optional. Euler Z rotates the section plane within its normal direction.
-- [x] Derive automatic spacing from projected body extent, enforce material-thickness minimum spacing, and report the maximum possible count.
+- [x] Configure layer count/pitch and Euler rotation independently for two slice sets; the second set is optional. Euler Z rotates the section plane within its normal direction.
+- [x] Default pitch to stock thickness at 0.01 mm resolution, hide inactive count/pitch controls, and report assembled height. Number mode derives sampling pitch from body extent and reports the feasible maximum.
+- [x] Add optional dashed next-layer positioning outlines and separate mirrored underside engraving, clipped to nominal material without changing cuts. [Digital checks](tests/stacked-pitch-underside.md).
+- [ ] Complete stacked pitch/height, label and positioning desktop/CAM checks and physical engraving/gluing/underside registration trials.
 - [x] Preview disconnected section islands as separate bodies and highlight/name islands that cannot satisfy dowel-placement checks.
 - [ ] Add a draggable slice-plane gizmo when SolidCraft exposes plugin viewport drag events and lets them update command dialog fields. The plugin currently uses numeric Euler controls and live preview for both sets. [SolidCraft plugin API](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#computed-fields-with-an-optional-dialog-hook)
 - [x] Allow users to omit individual slices by 1-based number or range independently for each direction.
@@ -67,7 +75,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Compare stock usage, calibrated joint paths and printed guides against the assembly map.
 - [ ] Repeat the desktop interference check and record physical trials separately.
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
-- [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
+- [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](HOW_TO.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
 - [x] Place cut contours, openings/dowel holes, and non-cutting guides on separate DXF layers.
 - [x] Add centered part and assembly labels, island subassembly suffixes, and a combined-DXF sheet-to-model map.
 - [x] Report material utilization per sheet and across all exported sheets.
@@ -94,7 +102,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Use two non-parallel slice directions with opposite slot entry sides along their shared intersection.
 - [x] Split shared material length equally along each crossing and size slots using the widest projection through both faces and the signed fit allowance.
 - [x] Reject slots that sever stock, lack slot walls, or interfere with another joint. Check connectivity and interference in the finished solids.
-- [x] Report interlock issues under **Assembly** when live section checks are available. Measure thin slot walls and webs, highlight affected bodies after Run, and require acceptance before writing sheet files with unresolved errors. Review guides remain available. [Interlock checks](Functionality.md#interlock-checks)
+- [x] Report interlock issues under **Assembly** when live section checks are available. Measure thin slot walls and webs, highlight affected bodies after Run, and require acceptance before writing sheet files with unresolved errors. Review guides remain available. [Interlock checks](HOW_TO.md#interlock-checks)
 - [x] Check straight insertion against earlier plates, including angled crossings. [Tight fit](tests/box-insertion-tight.json) · [Oblique fit](tests/box-interlock-oblique.json)
 - [x] Find an alternative assembly order when a straight slide is blocked and replay it before updating both guides. [Host and desktop test record](tests/find-another-assembly-order.md#verification-record).
 - [x] Inspect interlock joints by number and highlight the selected pair. [Desktop checks passed](tests/inspect-a-joint.md#verification-record).
@@ -106,9 +114,10 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 - [ ] Complete the physical dry fit for Radial. The one- and three-slice desktop retests passed. [Test record](tests/make-radial-ribs.md#verification-record).
 - [ ] Complete the physical dry fit for Spline. Desktop verification passed. [Test record](tests/follow-a-curved-spine.md#verification-record).
-- [ ] Implement folded panels with editable seams, fold lines, and joining tabs.
+- [x] Implement nominal Folded panels for simple planar CAD and manifold meshes, including open shells, seam/tab editing, separate cut/fold output and labelled assembly guides. Digital checks and the recorded 200 mm octahedron desktop walkthrough passed.
+- [ ] Complete Folded panels desktop and physical review. Version 1.0.1 includes editable seams/tabs, open shells, multiple nets and separate cut/fold output. [Verification and remaining checks](tests/unfold-panels.md).
 - [ ] Implement angled 3D slices and validate stock thickness and export geometry.
-- [ ] Keep each mode independently selectable and report unsupported or non-manifold input.
+- [x] Keep implemented modes independently selectable and reject unsupported/non-manifold input. The four-mode menu matrix and Folded negative fixtures passed. Angled remains planned.
 
 #### Phase 8 — Parity and release review
 
@@ -122,6 +131,16 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Automatic regeneration requires an edit-capable change event, coalescing, recursion protection and safe replacement tests. SolidCraft 0.67.1 accepts read-only listeners. Use manual Run.
 
 ## Completed
+
+**1.0.1**
+
+- Added stacked positioning/underside guides, 0.01 mm stock-based pitch, assembled height and fitted part labels. [Positioning](tests/stacked-positioning.md) · [Pitch/underside](tests/stacked-pitch-underside.md) · [Labels](tests/stacked-labels.md).
+- Corrected stock selectors, restored dropdown and visibility updates, defaulted Laser-Cut and clarified material/split/reset controls. [Stock](tests/stock-controls.md) · [Menu audit](tests/menu-audit.md) · [Manufacturing](tests/manufacturing-controls.md).
+- Consolidated the user documentation into the How To Manual and reconciled the release checklist without closing pending physical work.
+
+- Recovered edge-aligned Radial sections from exact planar CAD boundaries without changing rib planes, with clearer blocking errors and dodecahedron regressions. [Verification and desktop retest](tests/radial-edge-aligned.md). Physical checks remain pending.
+
+- Implemented nominal folded-panel fabrication for planar CAD and bounded manifold meshes, with source-bound edge edits, glue tabs, labelled nesting, separate mountain/valley/tab sketches and files, and numbered fold/join instructions. [Phase 17 evidence and limitations](tests/unfold-panels.md). Remaining desktop scale/mode checks and all physical trials stay open.
 
 **1.0.0**
 

@@ -6,7 +6,7 @@ This file is the contributor guide for LLM coding agents working on SlabLabs. Ke
 
 Before changing code, read:
 
-1. `README.md` for installation and build commands, and [Functionality.md](Functionality.md) for behavior and limits.
+1. `README.md` for installation and build commands, and [HOW_TO.md](HOW_TO.md) for behavior and limits.
 2. `ROADMAP.md`, especially **Next Planned Feature Timeline**, for the intended feature sequence and acceptance concerns.
 3. `plugin.json`, `wit/plugin.wit`, and the relevant parts of `src/lib.rs` to understand the manifest, host interface, and existing implementation.
 4. The build scripts in `scripts/` before changing packaging or release behavior.
@@ -23,7 +23,7 @@ Use the installed target release's documentation and schemas when they differ fr
 
 ## Current product state
 
-The 0.6.55 package includes 3D assembly steps, printed alignment arrows, numbered split joints, v4 fabrication presets, revision-bound export review, saved profiles, manual regeneration and fixed or automatic stock sizing. See [the manual](HOW_TO.md) for the controls. The package provides straight insertion checks in assembly order, live interlock checks under Assembly, measured weak-stock warnings, editable per-sheet DXF sketches by default, opt-in assembly guides and sheet exports with acknowledgement for warnings and blocking for critical errors, solid interference checks, model-only runs, stacked slicing, balanced two-direction half-lap slots per mating island pair, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, three DXF output modes, stacked and interlocked assembly stepping with printable guides, and bright red overlap warnings after Run. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
+SlabLabs 1.0.1 adds nominal Folded panels, stacked positioning/underside guides, stock-based pitch and exact-plane Radial recovery to the stacked/interlocked, Radial and Spline workflows. The [manual](HOW_TO.md) is the user reference; the [release checklist](tests/release-evidence.md) separates verified digital/desktop results from pending checks. Tested on SolidCraft 0.80.0; 0.81.0 is published but unverified here. Keep physical checks pending. See the [roadmap](ROADMAP.md) for open work.
 
 Preserve this stable workflow while adding features. Keep experimental algorithms opt-in until their geometry, preview, assembly behavior, and exports have been validated. Do not describe a planned or partially implemented feature as available.
 

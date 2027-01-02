@@ -1,5 +1,27 @@
 # Plugin regression cases
 
+See the [v1.0.1 release checklist](release-evidence.md) for current results and pending desktop, CAM and physical checks. Older sections below are historical evidence.
+
+## Edge-aligned Radial sections
+
+[Exact-plane recovery](radial-edge-aligned.md) uses the 500 mm CAD dodecahedron,
+captured face/edge topology and an independent checker for requested angles,
+closed solids, preview and exports. Keep physical checks pending.
+
+## Phase 17 — included in 1.0.1
+
+[Folded panels](unfold-panels.md) uses original 200 mm octahedron mesh/CAD/open
+fixtures, seam/tab failures, a valley fold and a 100 mm scale reference. The
+reusable checker stages only these cases and eleven existing-mode regressions,
+uses a temporary plugin store, measures files and checks mode round trips:
+
+```powershell
+python scripts/check-folded-panels.py --cli "C:\Program Files\SolidCraft\solidcraft-cli.exe" --cases
+```
+
+It removes temporary packages, grants, designs and exports. The live desktop
+comparison and physical trials remain separate, pending checks.
+
 ## 0.6.58 dialog checks
 
 - Start with a box. Expand Setup to check Final model size. In The Slabs, turn on the second direction. Set B should appear and the dowel option should disappear. Switch back to one direction to see dowels again.
@@ -57,6 +79,12 @@ solidcraft-cli plugin test dist\slablabs --require-cases --plugin-limits "$env:T
 The maintainer manually verified closed outlines, DXF layers, and every DXF output mode in representative CAD and laser/CAM software, and verified PDF and EPS import in CAM software.
 
 ## Desktop assembly check
+
+Approved Stacked follow-up: [pitch, assembled height and mirrored underside guides](stacked-pitch-underside.md).
+SolidCraft 0.80.0 digital checks passed (127 Rust tests, 23 focused host cases and
+independent Folded checks). [Corrected stock controls](stock-controls.md),
+pitch/underside desktop checks and Folded scale/mode confirmation are pending.
+All physical checks remain pending.
 
 Check the [tight slot](box-insertion-tight.json) with **Printable assembly guide** enabled. Step 2 should flag B-1 against A-1, retain the review HTML and withhold the combined DXF. The [angled box](box-interlock-oblique.json) exercises path checks without exporting a guide.
 
