@@ -74,6 +74,8 @@ Do not skip a prerequisite just to reach a later feature. If an item depends on 
 
 The build script creates the installable `dist/slablabs.zip` and updates the **Available in** heading in `ROADMAP.md` from the packaged manifest version. Keep packaging rules in the build scripts; the archive should contain the manifest, component, and referenced runtime assets, not Rust source or test cases.
 
+Before publishing, set `solidcraft-workshop.json` on main to the release version and verify it matches `plugin.json`, the ZIP manifest and the release tag. Workshop rejects a release when its catalog version differs; the build scripts do not update this file.
+
 ## Roadmap and push requirements
 
 Before every push that contains completed feature work, update `ROADMAP.md` in the same branch and push:
