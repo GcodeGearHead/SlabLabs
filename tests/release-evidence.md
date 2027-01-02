@@ -20,6 +20,10 @@ v1.0.1. This release does not close the six-mode parity programme or physical tr
 - [x] Roadmap and local Spec Kit tasks reconciled with recorded evidence.
   Requirements-review approvals retain their existing meaning; physical delivery
   tasks remain open.
+- [x] Workshop correction: `solidcraft-workshop.json` on main declares `1.0.1`,
+  matching `plugin.json`, the published tag and the ZIP manifest. Check this
+  separately on every release before refreshing Workshop. The stale `0.6.58`
+  catalog version prevented listing; the published ZIP was already correct.
 - [x] 132 Rust tests passed after the version bump.
 - [x] Formatting, wasm target check and final package/source parity. The compiled component is newer than all Rust sources; manifest/component bytes match staging, and no source/tests are included in the ZIP.
 - [x] Full packaged native regression suite on installed 0.80.0: **160 passed,

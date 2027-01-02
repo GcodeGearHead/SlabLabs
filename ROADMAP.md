@@ -134,6 +134,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 **1.0.1**
 
+- Corrected the Workshop catalog version on main to match v1.0.1. Added an explicit catalog-version check to the release checklist; the published ZIP is unchanged.
 - Added stacked positioning/underside guides, 0.01 mm stock-based pitch, assembled height and fitted part labels. [Positioning](tests/stacked-positioning.md) · [Pitch/underside](tests/stacked-pitch-underside.md) · [Labels](tests/stacked-labels.md).
 - Corrected stock selectors, restored dropdown and visibility updates, defaulted Laser-Cut and clarified material/split/reset controls. [Stock](tests/stock-controls.md) · [Menu audit](tests/menu-audit.md) · [Manufacturing](tests/manufacturing-controls.md).
 - Consolidated the user documentation into the How To Manual and reconciled the release checklist without closing pending physical work.
