@@ -1,0 +1,226 @@
+solid stacked_labels_small_islands
+facet normal 0 0 0
+outer loop
+vertex 0 0 20
+vertex 50 0 0
+vertex 100 0 20
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 0 20
+vertex 100 0 60
+vertex 60 0 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 0 20
+vertex 60 0 60
+vertex 60 0 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 20
+vertex 100 0 20
+vertex 60 0 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 20
+vertex 60 0 30
+vertex 40 0 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 20
+vertex 40 0 30
+vertex 40 0 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 40 0 60
+vertex 0 0 60
+vertex 0 0 20
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 40 20
+vertex 100 40 20
+vertex 50 40 0
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 40 20
+vertex 60 40 60
+vertex 100 40 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 40 20
+vertex 60 40 30
+vertex 60 40 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 40 20
+vertex 60 40 30
+vertex 100 40 20
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 40 20
+vertex 40 40 30
+vertex 60 40 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 40 20
+vertex 40 40 60
+vertex 40 40 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 40 40 60
+vertex 0 40 20
+vertex 0 40 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 50 0 0
+vertex 100 40 20
+vertex 100 0 20
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 50 0 0
+vertex 50 40 0
+vertex 100 40 20
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 0 20
+vertex 100 40 60
+vertex 100 0 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 0 20
+vertex 100 40 20
+vertex 100 40 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 0 60
+vertex 60 40 60
+vertex 60 0 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 100 0 60
+vertex 100 40 60
+vertex 60 40 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 60 0 60
+vertex 60 40 30
+vertex 60 0 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 60 0 60
+vertex 60 40 60
+vertex 60 40 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 60 0 30
+vertex 40 40 30
+vertex 40 0 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 60 0 30
+vertex 60 40 30
+vertex 40 40 30
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 40 0 30
+vertex 40 40 60
+vertex 40 0 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 40 0 30
+vertex 40 40 30
+vertex 40 40 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 40 0 60
+vertex 0 40 60
+vertex 0 0 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 40 0 60
+vertex 40 40 60
+vertex 0 40 60
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 60
+vertex 0 40 20
+vertex 0 0 20
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 60
+vertex 0 40 60
+vertex 0 40 20
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 20
+vertex 50 40 0
+vertex 50 0 0
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 20
+vertex 0 40 20
+vertex 50 40 0
+endloop
+endfacet
+endsolid stacked_labels_small_islands

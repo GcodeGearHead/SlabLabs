@@ -4,6 +4,127 @@ use std::fmt::Write;
 
 pub(super) type Connection = (String, String, [f64; 3], [[f64; 2]; 2]);
 
+pub(super) fn folded_steps(
+    panels: &[Value],
+    folds: &[Value],
+    joins: &[Value],
+    sheets: &[PackSheet],
+) -> Result<Vec<Value>, PluginError> {
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for panel in panels {
+        groups
+            .entry(
+                panel["net"]
+                    .as_str()
+                    .ok_or_else(|| invalid("assembly_step", "Missing panel net."))?
+                    .into(),
+            )
+            .or_default()
+            .push(
+                panel["id"]
+                    .as_str()
+                    .ok_or_else(|| invalid("assembly_step", "Missing panel ID."))?
+                    .into(),
+            );
+    }
+    let mut steps = Vec::new();
+    let mut visible = BTreeSet::new();
+    let location = |net: &str| {
+        sheets
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| {
+                s.placements
+                    .iter()
+                    .find(|p| p.part.label == net)
+                    .map(|p| json!({"sheet":i+1,"turn_clockwise_deg":if p.rotate{90}else{0}}))
+            })
+            .unwrap_or(Value::Null)
+    };
+    for (net, mut ids) in groups {
+        ids.sort();
+        let root = ids
+            .first()
+            .ok_or_else(|| invalid("assembly_step", "Empty net."))?;
+        visible.insert(root.clone());
+        steps.push(json!({"step":steps.len()+1,"kind":"prepare","part":root,"net":net,"location":location(&net),"description":format!("Prepare {net}; start with panel {root}. The finished face labels face outwards."),"status":"unverified_motion","visible_panels":visible}));
+        let mut pending: Vec<_> = folds.iter().filter(|f| f["net"] == net).collect();
+        while !pending.is_empty() {
+            let mut next = None;
+            for (i, fold) in pending.iter().enumerate() {
+                let a = fold["faces"][0].as_str().unwrap_or("");
+                let b = fold["faces"][1].as_str().unwrap_or("");
+                if visible.contains(a) != visible.contains(b) {
+                    next = Some((
+                        i,
+                        if visible.contains(a) {
+                            b.to_string()
+                        } else {
+                            a.to_string()
+                        },
+                    ));
+                    break;
+                }
+            }
+            let (i, child) = next
+                .ok_or_else(|| invalid("assembly_step", "Fold tree is disconnected or cyclic."))?;
+            let fold = pending.remove(i);
+            visible.insert(child.clone());
+            let edge = fold["id"].as_str().unwrap_or("");
+            let kind = fold["kind"].as_str().unwrap_or("");
+            let angle = fold["angle_deg"].as_f64().unwrap_or(0.);
+            steps.push(json!({"step":steps.len()+1,"kind":"fold","part":child,"edge":edge,"faces":fold["faces"],"net":net,"location":location(&net),"fold_type":kind,"angle_deg":angle,"description":format!("Fold {child} along {edge}: {kind}, {angle:.3} degrees from flat. Check access before fixing the fold."),"status":"unverified_motion","visible_panels":visible}));
+        }
+        if ids.iter().any(|id| !visible.contains(id)) {
+            return Err(invalid(
+                "assembly_step",
+                "A panel is missing from the fold sequence.",
+            ));
+        }
+    }
+    for join in joins {
+        let edge = join["id"].as_str().unwrap_or("");
+        let a = join["faces"][0].as_str().unwrap_or("");
+        let b = join["faces"][1].as_str().unwrap_or("");
+        let tab = join["tab_face"]
+            .as_str()
+            .map(|f| format!("Fold the tab on {f} behind its mate."))
+            .unwrap_or("No tab: use your chosen external joining method.".into());
+        steps.push(json!({"step":steps.len()+1,"kind":"join","part":format!("{a} + {b}"),"edge":edge,"faces":join["faces"],"nets":join["nets"],"tab_face":join["tab_face"],"description":format!("Join matching edge {edge}: {a} to {b}. {tab} Check glue access before closing the shell."),"status":"unverified_motion","visible_panels":visible}));
+    }
+    Ok(steps)
+}
+
+pub(super) fn folded_guide(steps: &[Value], svg: &[u8], warning: &str) -> String {
+    let mut html = String::from(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>SlabLabs folded panel assembly</title><style>body{font:16px sans-serif;max-width:1000px;margin:2em auto;padding:1em}li{margin:1em 0;break-inside:avoid}.notice{border:2px solid #aa6700;padding:1em}svg{max-width:100%;height:auto}@media print{input{appearance:none;border:1px solid;width:1em;height:1em}}</style><h1>Folded panel assembly</h1>",
+    );
+    write!(html,"<p class=\"notice\">{}</p><p>Red outlines are through-cuts. Green dashed lines are mountain folds; blue dash-dot lines are valley folds; purple dotted lines are tab folds. Edge IDs identify both joining edges. Fold angles are measured from flat. The static desktop steps show the same panel order; they do not certify a collision-free folding path.</p>",escape(warning)).unwrap();
+    html.push_str(&String::from_utf8_lossy(svg));
+    html.push_str("<h2>Fold and join checklist</h2><ol>");
+    for step in steps {
+        let n = step["step"].as_u64().unwrap_or(0);
+        let text = step["description"].as_str().unwrap_or("");
+        write!(
+            html,
+            "<li data-step=\"{n}\"><label><input type=\"checkbox\"> {}</label>",
+            escape(text)
+        )
+        .unwrap();
+        if let Some(sheet) = step["location"]["sheet"].as_u64() {
+            write!(
+                html,
+                " <small>Sheet {sheet:03}; turn {}° clockwise.</small>",
+                step["location"]["turn_clockwise_deg"]
+            )
+            .unwrap();
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ol><p>Physical fold/glue trial pending. Check stock thickness, fold access and final closure on scrap.</p></html>");
+    html
+}
+
 #[derive(Clone)]
 pub(super) struct Part<'a> {
     pub label: String,

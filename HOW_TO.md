@@ -1,6 +1,6 @@
 # SlabLabs How To Manual
 
-For SlabLabs 1.0.0 on the latest SolidCraft release. All lengths are in millimetres. Angles are in degrees.
+For SlabLabs 1.0.1, verified on SolidCraft 0.80.0. [SolidCraft 0.81.0](https://github.com/tangency-labs/solidcraft/releases/tag/v0.81.0) is published but not yet verified here. All lengths are in millimetres. Angles are in degrees.
 
 [First run](#first-run) · [Saving](#what-do-you-want-to-save) · [Material](#save-a-material) · [Stock](#save-stock) · [Presets](#save-a-fabrication-preset) · [Library controls](#when-library-fields-appear) · [Transfer](#transfer-a-profile) · [Regeneration](#regenerate-after-a-change) · [Export](#export-and-assemble) · [Troubleshooting](#troubleshooting)
 
@@ -9,7 +9,7 @@ For SlabLabs 1.0.0 on the latest SolidCraft release. All lengths are in millimet
 1. Download [slablabs.zip](dist/slablabs.zip). Set **Preferences → Plugins → Max plugin host calls** to at least **5,000**. In SolidCraft open **Preferences → Plugins → Install plugin** and select the ZIP. Review the updated permissions. Use a dedicated read-only folder for **imports** and a separate write-only folder for **exports**. SlabLabs also uses per-user storage for profiles and design storage to identify generated components.
 2. Open a copy of the [reference box](tests/box_reference.sc). Confirm the design uses mm.
 3. On **Model**, click the **Plugins** group label to open its menu, then select **SlabLabs**. Expand the section headings to find the controls. Leave **Setup → Body name** blank for the single box. Leave **Previous output** at **Generate as new**.
-4. Under **The Slabs**, choose **count** for **Slice distribution (A)** and enter **3** for **Requested slice count (A)**. Leave the second direction off. Under **Manufacturing method**, choose **Laser-Cut**. Leave **Fabrication preset** at **None (individual settings)**, choose **3 mm** under **Material profile** and **400 × 400 mm** under **Stock preset**.
+4. Under **The Slabs**, choose **Number of layers** for **Layer placement (A)** and enter **3** layers. Leave the second direction off. Under **Manufacturing method**, choose **Laser-Cut**. Leave **Fabrication preset** at **None (individual settings)**, choose **3 mm** under **Material profile**, then **Stock preset → Fixed → Size source → Preset size → 400 × 400 mm**.
 5. Check **Profile management → Library action**. Choose **None (slice normally)**. Under **Export**, enable **Create editable sheet layout** and leave all file formats off.
 6. With **Preview** enabled, inspect the stack. Click **Run**. In the Browser look for **SlabLabs Output** with three slices and **Nested Sheet DXF** with the cut and guide sketches. The source remains in the design, hidden. No external files should appear.
 7. Save the SolidCraft design to keep the generated components and their ownership information. Use **Undo** to undo model changes. Closing the dialog discards its temporary preview.
@@ -34,8 +34,8 @@ This example uses a sample called **6mm Birch**. Enter measured values for your 
 1. Open **Manufacturing**. Set **Fabrication preset** to **None (individual settings)**. Choose **Custom material**. This reveals the editable thickness and material settings.
 2. Set **Material thickness** to **6**. Enter **Birch** under **Material category (optional)**. The category describes the stock. It never creates another profile.
 3. Under **Manufacturing**, choose **Kerf compensation**. Select **SlabLabs** for ready-to-cut paths and disable CAM compensation. Select **External** to apply kerf in CAM. Enter the full measured **Laser kerf** and a signed **Joint fit tolerance**. Leave both at zero until calibrated. Positive fit loosens a joint. Negative fit tightens it. For a 6 mm perpendicular slot with −0.10 mm fit, both modes model a 5.90 mm opening. With 0.15 mm kerf, SlabLabs draws a 5.75 mm slot and adds 0.075 mm per outside edge. External draws 5.90 mm and leaves outside edges unchanged. Check the dimensions beside the selector and cut a scrap coupon first.
-4. Set any known manufacturing limits. **Minimum wall** is the smallest remaining web of material you will accept. A 6 mm sheet does not imply a 6 mm minimum wall. Zero for wall, feature or piece means unknown. A named profile shows an unset wall as **not set**. Unverified limits may require acknowledgement before export.
-5. **Minimum clearance** limits how close parts can be on the sheet. Disable **Allow material rotation** for a fixed orientation. For Solid timber, enter X or Y for the grain along the finger projection in the original section. Choose the joint under **Split oversized parts**. Material profiles do not select a joint.
+4. Set known manufacturing limits. **Minimum wall** is the smallest remaining web around joints; zero uses stock thickness as a provisional threshold. **Minimum split-joint feature** limits details such as fingers and puzzle necks. **Minimum split-piece size** limits the shorter bounding-box dimension of a split piece. Zero means unspecified; unverified limits may require acknowledgement before export.
+5. **Minimum clearance** limits the gap between nested parts and contributes to clearance around split joints. The larger of it and **Spacing between parts** is used. **Grain direction for timber finger joints** appears only for Solid timber with splitting and possible Finger joints. Choose X/Y in the original section coordinates; it checks finger orientation. Disable **Allow material rotation** for a fixed nesting orientation. Material profiles do not select the split joint.
 6. Expand **Profile management**. Set **Library action** to **Save profile only**. **Record to manage** and **Save as** now appear. Choose **material** and enter **6mm Birch** in **Save as**. Click **Run**.
 7. Reopen SlabLabs and select **Manufacturing → Material profile → 6mm Birch**. Verify the thickness, category and limits. Leave **Library action** at **None (slice normally)** to slice with this material.
 
@@ -47,15 +47,15 @@ The built-in choices marked **thickness only** set one dimension. Select the nam
 
 ## Save stock
 
-1. Under **Manufacturing**, set the fabrication preset to **None**. Select **Stock preset → Custom stock**. Width and height become editable.
+1. Under **Manufacturing**, set the fabrication preset to **None**. Select **Stock preset → Fixed → Size source → Manual dimensions**. Width and height become editable.
 2. Try **600** for width, **400** for height, **5** for edge margin and **1** for spacing between parts. Set **Allow stock rotation** as appropriate.
 3. Under **Profile management**, choose **Save profile only → stock**. Set **Save as** to **Workshop 600** and click **Run**.
-4. Reopen and select **Workshop 600** from **Stock preset**. Verify margin and spacing as well as dimensions. A built-in **size only** choice changes dimensions alone.
+4. Reopen and choose **Stock preset → Fixed → Size source → Preset size**, then **Preset size → Workshop 600**. Verify margin, spacing and dimensions. **Sheet sizing** stays Fixed; dimensions are greyed out. Built-in sizes retain your other stock settings. Choose **Stock preset → Custom** to enable Automatic or Fixed sizing.
 5. Select **6mm Birch** separately. If the material minimum clearance is 2 and the stock spacing is 1, the layout uses 2. Rotation requires permission from both records.
 
 ### Choose sheet sizing
 
-1. Under **Manufacturing**, choose **Stock preset → Custom stock**. Enter the full sheet dimensions and the margin for each edge. A 5 mm margin removes 10 mm from each usable dimension. A built-in size supplies the dimensions. A saved stock or fabrication preset also supplies its sizing mode.
+1. Under **Manufacturing**, choose **Stock preset → Custom** for Automatic or Fixed sizing. For preset or manually entered fixed stock, choose **Stock preset → Fixed**. Under **Size source**, **Preset size** enables the size list and greys out dimensions; **Manual dimensions** enables width/height and greys out the size list. Change Size source to switch back. Enter full dimensions including the margin for each edge. A 5 mm margin removes 10 mm from each usable dimension.
 2. Choose **Sheet sizing → Fixed** for a real sheet or machine bed. Check the estimate under **Sheet edge margin**. If the actual outline exceeds usable stock, [split the part](#split-an-oversized-part), increase the sheet dimensions, resize the model or switch to Automatic.
 3. Choose **Automatic** to treat the entered dimensions as minimums. Both stock and material must allow rotation for a 90° turn. SlabLabs tries allowed orientations before enlarging the sheet. No oversize warning appears. Check the actual dimensions before cutting.
 4. Save the stock or fabrication preset to reuse this choice. Choose the sizing mode explicitly when recreating an older record. Model-only runs without layout or file output do not need a sheet.
@@ -66,7 +66,7 @@ For a 100 × 60 mm part with 5 mm margins, 80 × 80 mm fixed stock needs splitti
 
 1. Under **Manufacturing**, choose **Fixed** sheet sizing and enter the actual sheet dimensions and edge margin. Allow rotation only if the material and machine permit it. SlabLabs tries allowed orientations before splitting. Automatic sheet sizing always grows to fit.
 2. Enable **Split oversized parts**. Choose **Automatic** for seam direction or set Horizontal or Vertical in the original section coordinates. A vertical seam divides left and right pieces. Keep **Create editable sheet layout** enabled to get cut and guide sketches.
-3. Choose **Joint**. Automatic considers material category and geometry. A manual selection must fit. Under **Advanced split settings**, choose a limit of 2–10 pieces across the original island. A dimension of zero restores its thickness-based target.
+3. Choose **Split joint**. Automatic considers material category and geometry. A manual selection must fit. Under **Advanced split settings**, choose a limit of 2–10 pieces across the original island. A dimension of zero restores its thickness-based target.
 
 | Choice | What to expect |
 |---|---|
@@ -135,6 +135,8 @@ Regeneration is manual. There is no mode selector. SolidCraft can notify a read-
 
 If the source disappeared, restore it or enter another valid body name and generate as new. If an output component was renamed, moved, removed or gained other features, replacement may be unavailable. Never rename unrelated work to imitate a SlabLabs component. A scaling or hollowing job uses a hidden working copy to preserve the source.
 
+Only the last verified slice component and its matching layout are replacement targets. Older or untracked results stay separate. A failed replacement rolls back design edits and ownership data; it cannot undo external files already transferred. Keep both versions when manual edits cannot be verified.
+
 ## Adjust the model and slice sets
 
 | Goal | Control and expected change |
@@ -143,17 +145,109 @@ If the source disappeared, restore it or enter another valid body name and gener
 | Set a repair limit | Expand **Advanced** to change the maximum profile repair gap. The section starts collapsed. |
 | Resize the model | **Setup → Final model size**. Uniform reveals Longest dimension. Per axis reveals X, Y and Z. Original preserves scale. |
 | Hollow a solid | Enable **Hollow model before slicing** under Setup. Pick faces and set inward wall thickness. This is separate from the material minimum wall. |
-| Change slice quantity | Under **The Slabs**, choose **count** or **spacing**. A single direction starts at 20. Enabling the second direction starts at five per set. Count mode moves interlocked slices inward to leave stock beside the slot walls. The dialog shows the feasible maximum. |
+| Change layer placement | Under **The Slabs**, choose **Pitch** (centre-to-centre distance) or **Number of layers**. Only the relevant input appears. Pitch defaults to material thickness with 0.01 mm adjustments. Number mode starts at 20 for Stacked, five per set for Interlocked, and shows the feasible maximum. Stacked **Assembled height** is retained layers × stock thickness, excluding glue; the hint compares it with model height. |
 | Omit layers | Use one-based numbers such as `2,5-7` in the relevant omission field. Original part numbers remain identifiable. |
 | Align a stacked model | In **Stacked / Interlocked**, enable **Connect slices with dowel holes** below **Slice mode**. This reveals **Dowel diameter** and hides the second-direction option. Inspect highlighted islands and hole placement before cutting. |
 | Make interlocking ribs | In **The Slabs**, enable **Interlock with a second slice direction**. Set its distribution, rotations and omissions independently. Dowel controls for stacked slices disappear. Keep the directions nonparallel. |
 | Inspect assembly | Under **Assembly**, leave **Assembly preview step** at 0 for all parts. Increase it to reveal the sequence. Run still includes every retained part. |
+
+### Section recovery and fit
+
+Lengths are mm. SlabLabs rejects unknown units, invalid numbers and coordinates too far from the origin to resolve 0.001 mm. **Advanced → Maximum profile repair gap** defaults to 0.01 mm, accepts 0–0.2 mm and only joins endpoints with an unambiguous partner. Zero permits coincident endpoints only. Check Messages for closed gaps and skipped or invalid sections. Mesh sections can be reconstructed from their triangles at the same plane; planes coincident with mesh vertices may be nudged.
+
+For Radial planar CAD, an invalid native section can be recovered from closed, straight-edged face boundaries at the exact requested plane. Rib angle and axis position remain unchanged. Curved faces or unverified boundaries block this recovery with a rib-specific error; simplify or repair the source rather than changing the requested angle to hide a failure.
+
+Dowels try to fit two separated holes per island and share locations between neighbouring layers. Islands that cannot meet that rule remain in the output with warnings. Half-laps divide actual shared material, excluding holes, between complementary entries. Slots that remove walls, sever parts or conflict with other joints are rejected. **SlabLabs** compensation offsets external and internal cut paths by half the full kerf; **External** leaves the fitted boundary for CAM. Signed fit is applied once. Check the [compensation measurements](tests/compensation.md) before production.
 
 ## Make Radial or Spline slices
 
 - **Radial** spaces vertical ribs around a vertical axis. Set the axis position and rib count under **The Slabs**. One horizontal slice interlocks with the ribs by default. Change **Horizontal slice count** for more supports.
 - **Spline** places slices perpendicular to an editable sketch path. Under **Spline path**, pick lines, arcs, or open fit-point or control-point splines in order. Adjacent curves must meet with matching tangents. A planar path gets one centered, slotted support plate by default. Slotted slices leave clearance at the path ends for material around the slots. Change **Support plate count** for more supports or turn off **Interlock with support plates** for a spatial path. Leave **Top of first slice** on **Automatic**, or choose which way is up on the first piece. **Rotate slice layout** turns the profiles on the sheet.
 - In **Assembly**, use **Assembly preview step** to watch the support plates appear before the ribs or slices. Turn on **Printable assembly guide** for matching part and slot IDs.
+
+## Engrave stacked positioning outlines
+
+Choose **The Slabs → Positioning outlines** while the second slice direction is
+off. Run with an editable layout or DXF exports enabled. Use the dashed cyan
+**Positioning** sketch or `POSITIONING` DXF layer for engraving on the face toward
+the next slice. Apply glue inside the outer footprint, keeping marked holes clear,
+and align the next piece with it. No marks are drawn in holes or missing lower
+material, and the top slice remains unmarked. Identical outlines use their existing
+cut edges. The option starts off and can be saved in a
+fabrication preset. [Reference and desktop test](tests/stacked-positioning.md)
+
+For a larger layer above a smaller one, enable **Mirrored underside guides**.
+The previous lower layer's footprint is marked on the underside of the larger
+piece, clipped to its material. Separate `*-underside.dxf` files contain
+`POSITIONING_BOTTOM` and engraving labels, with no through-cut outlines. Mirror
+is already applied: **x = sheet width − x** after nesting, including rotated parts.
+Use a registered left/right flip of the whole stock sheet, with its bottom edge
+kept in the same orientation. Engrave both faces before cutting parts free; a jig
+or stock-edge registration is required. No registration holes are added.
+For assembly, place the growing upper piece underside-up and align the existing
+lower stack with its marked footprint before bonding and turning the assembly.
+Bottom SVG/PDF/EPS files show grey reference contours; use the bottom DXF layer
+for engraving. The purple native **Underside positioning (mirrored)** sketch is
+initially hidden. The first layer has no underside footprint; the last may have
+one. [Digital checks and pending desktop steps](tests/stacked-pitch-underside.md)
+
+Pitch is not an extra gap. Keep it equal to measured stock for a continuous stack.
+A greater pitch samples the model farther apart, while glued height remains
+layers × stock thickness. Stock dimensions finer than 0.01 mm round pitch upward
+to the input grid; the height calculation retains the actual stock thickness.
+Manual pitch is retained; pitch below stock thickness is refused.
+
+## Make folded panels
+
+Choose **The Slabs → Slice mode → Folded panels**. Select a planar CAD body or
+an already faceted manifold mesh. Open shells are allowed; free boundary edges
+are not paired or given joining tabs. Curved CAD faces, non-manifold edges and
+panels with holes must be prepared as simple planar panels first. The limit is
+128 panels after coplanar mesh facets are merged.
+
+**Inspect or edit seam** is in **The Slabs**; slice, spline, radial and dowel
+controls belong to their own modes. Folded panels starts
+with **Custom** material at **0.2 mm** on entry or reset. You can edit that thickness
+or explicitly load a fabrication preset. Other modes retain their material settings.
+
+1. Leave **Advanced seam IDs** off. Automatic chooses cuts and folds; no edge IDs
+   are needed. A cut separates panels into net borders; a fold keeps them connected.
+   Open borders already have no neighbouring panel and need no extra seam or tab.
+2. With **Inspect or edit seam** at **Automatic layout / tab defaults**, set tab
+   width, depth and end taper. Optionally select a connection: its label shows fold
+   or joining cut, and step 0 marks it magenta on the assembled model and flat net.
+   Face A is teal and Face B is blue. For that seam, set **Connection** and **Tab side**, enter its
+   dimensions and enable **Apply to selected edge**. While enabled, selections
+   and edits use those settings. Clear it before inspecting another edge.
+   **Off** disables that edge's tab. The hint lists its saved settings.
+3. CAD sources also offer **Pick CAD cut edges**. Meshes use numbered edges.
+   Only use manual edits to relocate a join, split a net or adjust a tab. Geometry
+   changes invalidate old edge settings; reset and inspect the new seams. Other
+   modes keep their settings. **Advanced seam IDs** exposes a complete cut list
+   for reproducing a known layout; it replaces Automatic, and all unlisted shared
+   edges must fold. IDs are local to the source, not instructions transferable to
+   another model. A saved explicit list remains visible until set to Automatic.
+4. Preview the panels and flat nets. **Assembly preview step** follows the printed
+   fold/join order. The assembled preview shows nominal panels, not simulated tab
+   folding, glue contact or a verified motion path.
+5. On Run, **Nested Sheet DXF** contains separate **Cut**, label **Guides**,
+   **Mountain folds**, **Valley folds** and **Tab folds** sketches as applicable.
+   Mountain folds are bright green (`#00FF00`); tab folds are bright orange
+   (`#FF8800`) in the native desktop layout.
+   Panel, seam and net labels scale with panel size and fit within their panels
+   without crossing cuts or other labels. This changes annotation size, not scale.
+   Fold styles are also separate in DXF, SVG, PDF and EPS. Send only the cut sketch
+   or cut layers to a through-cut operation.
+6. Review the nominal-material warning before acknowledging file exports. Stock
+   thickness, glue fit and folding motion need a scrap trial. Kerf compensation
+   remains separate from bend allowances; no metal bend rule is inferred.
+   The warning appears in Messages and beside the acknowledgement control. Run
+   without acknowledgement writes no files and logs the reason.
+
+Portable fabrication profiles save the displayed tab dimensions, not source edge
+IDs or seam overrides. Select **Tab defaults** and enter the dimensions intended
+for new models before saving. Per-edge choices stay with the matching design.
+See the [200 mm octahedron desktop checklist](tests/unfold-panels.md).
 
 ## Prepare interlocking slices for CNC
 
@@ -177,6 +271,70 @@ The exported contours describe the finished part. Laser kerf is hidden and treat
 | PDF or EPS | `sample-all-sheets.pdf` or `sample-sheet-001.eps` |
 | Printable guide | `sample-assembly.html` |
 
+## Printable assembly guide
+
+Select **Assembly → Printable assembly guide** and click **Run**. Open `<prefix>-assembly.html` in a browser. Use the checkboxes during a dry fit, or print a paper copy. Checkmarks last only for the current page. Use the sheets from the same run. Changing nesting settings can change sheet numbers and rotations.
+
+Each card matches one **Assembly preview step**. Split child steps build fitted solids temporarily at the parent station. The parent replaces them on its insertion step. Orange arrows in the diagrams follow the engraving strokes in assembly coordinates. Start at 1 and increase by one. Step 0 shows all parts. Run always generates the full model. Transfer the labels before removing parts from the sheets. For a rotated part, turn the sheet-facing outline clockwise by 90 degrees to match its card.
+
+- **Stacked** — Align the teal outline with the gray previous layer. The guide names overlapping parts and reports gaps between faces. Projected overlap alone does not establish support across a gap.
+- **Interlocked** — Fixture the first family at the listed stations. Orange numbers identify the mating part at each slot root. For example, **1 → B-3** means slot 1 on this diagram takes part B-3. Match all listed slots before sliding the moving part. The angle is measured clockwise from the top of its diagram, with 0° up and 90° right. The guide can start with B when the slot directions require it.
+
+Run hides the original body. Restore its visibility in the Browser if needed. The HTML guide follows the same export review as sheet files. The guide uses the opening direction of each confirmed slot.
+
+## Insertion path checks
+
+**Printable assembly guide** checks the sequence automatically. Enable **Check insertion paths** to run the same check in Preview and Run without a guide. Messages identifies the first step needing review. The command result includes `insertion.clear` and a list of issues with step numbers, part labels and obstacles.
+
+Start stacked parts and the first interlocking set on the positive side of their plane normal. Move each part down to its station. For the second set, follow the slide angle printed on its card. The check holds every earlier plate fixed, including non-mating plates. It checks the full straight approach to the seated position, including crossings at oblique angles and other islands in the same layer. Slot checks use the configured stock thickness and laser kerf.
+
+**Stop** means the slide may collide or the geometry did not establish a single direction. Return to the preceding preview step and inspect the named obstacles. Adjust spacing, fit or omitted slices, then regenerate the guide. Uncertain insertion paths require review. A clear step assumes the preceding steps are already seated. It cannot establish that the entire build is possible if an earlier step failed.
+
+The check uses segmented section outlines and rigid stock. It excludes jigs, dowels, hand clearance, material flex and manufacturing variation. The default check uses the chosen order. Alternative-order search is a separate option; neither check establishes a rotating approach or real material strength.
+
+## Interlock checks
+
+For two directions, **Assembly → Interlock checks** reports slice IDs with missing joints, separate assemblies, rejected slots, or thin remaining stock when the live section check is available. Thin-stock warnings measure material at the end of a slot or between slots against a target of one sheet thickness. Dense layouts and hollowed models can require Run for the full check.
+
+Run checks the fitted solids for interference, colors affected bodies red, and reports results in SolidCraft’s Messages panel. The sliced model and enabled editable layout remain available for review. Critical findings withhold all requested files. Weak stock requires acknowledgement.
+
+## Export review
+
+1. Choose a fresh prefix, the required formats and all geometry settings before previewing. Check SolidCraft Messages. Informational omissions need no approval.
+2. Repair invalid or missing profiles, unverified or missing joints, disconnected assemblies and solid interference. These failures block files even with the checkbox selected.
+3. Under **Export**, review the hint beside **I acknowledge these warnings**. The lightweight check estimates thin sections and unsupported islands on simple stacks of up to four slices. Larger stacks rely on Messages. For interlocked sets it uses the planned joint checks. Inspect Preview and Messages for the full findings, including dowel and insertion warnings. Tick the checkbox only after reviewing the warnings, then Run. Clean jobs need no acknowledgement. The checkbox covers advisories for the current source and settings. The dialog cannot compare the complete Preview and Run warning lists. Run checks critical findings independently.
+4. Changing the source or job settings invalidates approval. If the box stays ticked with an expiry notice, clear it, wait for the refreshed preview and review again. Cancel discards the preview without writing files.
+5. If a transfer stops, check the completed files, the possibly incomplete file and the remaining files against their part IDs. Keep previous files separate and retry the complete set with an unused prefix. The write-only grant cannot check for existing names or undo prior writes.
+
+## Editable sheets in SolidCraft
+
+**Export → Create editable sheet layout** is enabled by default and works independently of the file format checkboxes.
+
+1. Click **Run**, then expand **Nested Sheet DXF** in the SolidCraft Browser.
+2. Open and edit the relevant **Sheet … Cut** sketch. Its matching **Guides** sketch holds labels and other non-cutting annotations.
+3. Right-click the cut sketch and choose **Export DXF…** when it is ready. This saves the current edited sketch geometry.
+
+To create just **SlabLabs Output**, clear the editable layout checkbox and all file formats. To write files at Run, enable the desired formats and approve write access to the destination `exports` folder. [Editable sheet regression case](tests/box-editable-sheet-dxf.json)
+
+### File layers and scale
+
+DXF separates red `OUTLINE` exterior cuts, blue `HOLES` and non-cutting labels/annotations in `GUIDE`. Split seams use `SEAM_IDS` and optional Butt arrows use `ENGRAVE_GUIDES`. Stacked engraving uses `POSITIONING` and optional separate mirrored `POSITIONING_BOTTOM` files. Folded exports keep mountain, valley and tab folds separate from cuts. Assign engraving and fold roles explicitly in CAM; never send every layer to through-cut.
+
+SVG is a layout review preview, not the planned production-SVG workflow. PDF and EPS are full scale; print at actual size. PDF sheets are limited to 5,080 mm per side. Confirm scale and operation assignments after import into the destination software.
+
+## Current limits
+
+- Fixed stock shows an estimate beneath Sheet edge margin. It uses projected model bounds and can overestimate a particular slice. The exact Run error still appears at the top of the dialog. Acknowledging export warnings cannot make a part fit.
+- Regeneration is manual. On large designs the live edit check can be deferred. Verify manual changes before confirming replacement.
+
+- Interlock checks cover connectivity, rejected slots, thin remaining stock, and solid interference. Straight insertion checks are optional without a guide. Structural strength verification remains open. Parallel directions generate no slots.
+- Preview stepping is manual. Tool clearance and support under load remain unverified.
+- Contour nesting uses a bounded search and can miss tighter layouts. Open the SVG layout preview in a browser.
+- Folded panels is available in 1.0.1 for simple planar CAD and manifold mesh surfaces, including open shells and deliberate multiple nets. It provides numbered seam/tab edits, separate fold guides, editable sheets and labelled assembly steps. It is nominal surface development; thickness allowances and folding motion are unverified. [Workflow and limits](#make-folded-panels) · [Test record](tests/unfold-panels.md).
+- Angled 3D slices and sliced STL/OBJ export remain planned. See the [roadmap](ROADMAP.md#next-planned-feature-timeline).
+- Physical Radial/Spline dry fits, CNC scrap cutting, Folded fold/glue trials and positioning/underside registration remain pending. A clear preview or export does not certify fabrication safety or strength.
+- Desktop 100 mm Folded scale/mode restoration, stacked guide/pitch checks, manual fixed-size Run and saved-stock selection still need recorded outcomes. See the [release checklist](tests/release-evidence.md).
+
 ## Troubleshooting
 
 | Symptom | Check first |
@@ -192,4 +350,4 @@ The exported contours describe the finished part. Laser kerf is hidden and treat
 | The plugin refuses to write files | Check Messages, review warnings, permissions and the chosen folder. If a transfer failed midway, review completed and missing files by part and retry with a new prefix. |
 | The plugin reaches its host-call ceiling | Check the 5,000-call preference, reduce slice counts or simplify the source. Try a model-only run. |
 
-See the [functionality reference](Functionality.md) for calculation details, [README](README.md) for installation and [roadmap](ROADMAP.md) for planned capabilities.
+See the [README](README.md) for installation, [release evidence](tests/release-evidence.md) for validation and [roadmap](ROADMAP.md) for planned capabilities.

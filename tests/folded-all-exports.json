@@ -1,0 +1,63 @@
+{
+  "entry": "stack",
+  "design": "folded-octahedron-mesh.sc",
+  "params": {
+    "slice_mode": "Folded panels",
+    "material_profile": "Custom",
+    "material_thickness_mm": 0.2,
+    "sheet_preset": "Custom",
+    "sheet_sizing": "Fixed",
+    "sheet_width_mm": 600,
+    "sheet_height_mm": 600,
+    "sheet_margin_mm": 5,
+    "kerf_mm": 0,
+    "fit_tolerance_mm": 0,
+    "stock_rotation": false,
+    "material_rotation": false,
+    "folded_cut_edges": "E03,E05,E08,E10,E11",
+    "export_individual": true,
+    "export_combined": true,
+    "export_zip": true,
+    "export_pdf": true,
+    "export_eps": true,
+    "export_preview_svg": true,
+    "create_editable_layout": true,
+    "export_assembly": true,
+    "acknowledge_warnings": true,
+    "file_prefix": "folded"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "panel_count": 8,
+        "net_count": 1,
+        "export_review": {
+          "status": "approved"
+        },
+        "nested_layout": {
+          "sheets": [
+            {
+              "fold_sketches": [
+                {
+                  "role": "Mountain folds"
+                },
+                {
+                  "role": "Tab folds"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "files": [
+      "exports/folded-sheet-001.dxf",
+      "exports/folded-all-sheets.dxf",
+      "exports/folded.zip",
+      "exports/folded-layout.svg",
+      "exports/folded-all-sheets.pdf",
+      "exports/folded-sheet-001.eps",
+      "exports/folded-assembly.html"
+    ]
+  }
+}

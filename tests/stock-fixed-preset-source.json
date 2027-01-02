@@ -1,0 +1,26 @@
+{
+  "entry": "stack",
+  "design": "box_reference.sc",
+  "params": {
+    "material_profile": "6 mm",
+    "sheet_preset": "Fixed",
+    "export_individual": false,
+    "export_combined": true,
+    "export_zip": false,
+    "sheet_sizing": "Fixed",
+    "stock_size_source": "Preset size",
+    "stock_size_preset": "600 \u00d7 400 mm"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "material_thickness_mm": 6,
+        "sheet_size_mm": [
+          600,
+          400
+        ],
+        "sheet_sizing": "Fixed"
+      }
+    }
+  }
+}

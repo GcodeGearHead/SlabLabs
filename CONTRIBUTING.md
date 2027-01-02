@@ -6,7 +6,7 @@ You do not need to be a Rust developer to help. People who use SolidCraft, desig
 
 ## Before you start
 
-- Start with the [README](README.md) for installation and the [functionality guide](Functionality.md) for supported workflows and limits.
+- Start with the [README](README.md) for installation and the [How To Manual](HOW_TO.md) for supported workflows and limits.
 - Check the [roadmap](ROADMAP.md) to see the project's current direction.
 - Search existing issues before opening a new one, so related reports and proposals can be discussed together.
 - For substantial changes, open an issue first and describe the problem or opportunity. Wait for maintainer feedback before investing significant effort. This helps avoid duplicated work and confirms that the proposed direction fits the project.
@@ -134,3 +134,50 @@ Accepted contributions may be acknowledged in the relevant release notes or proj
 For project support and guidance, see [SUPPORT.md](SUPPORT.md). Please follow the expectations in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 Thank you for helping improve SlabLabs.
+
+## Implementation and regression reference
+
+The [How To Manual](HOW_TO.md) is the user-facing source for behavior and limits. Keep developer details here and measured outcomes in `tests/`; do not recreate a second user manual.
+
+### Settings and ownership
+
+Profiles use SolidCraft per-user storage across projects: at most 65,000 compact JSON bytes and 250 records per type. Missing storage falls back to custom session values, never an export-file database. Material and stock transfers use independent v3 records; fabrication presets use v4 snapshots. Unsupported transfer versions are rejected before changing the library. Source references, output paths, grants and acknowledgements stay local. Per-seam edits are design-bound.
+
+Run stores the latest generated component IDs, membership, feature identities and comparison data in design storage. Replacement must match that ownership and the current revision. Entity counts are only a change indicator; equal-count edits may be invisible. Preview uses scratch state; failed design changes rely on host transaction rollback. File transfers are independent and cannot be rolled back by a write-only grant.
+
+Automated export calls should supply `acknowledge_warnings: true` and the reviewed preview's `job_revision` as `review_revision`. A mismatch is rejected. An explicit approval without a revision remains a one-call compatibility decision. Revisions are session/build-local.
+
+### Geometry, nesting and diagnostics
+
+**Rectangles** compares row packing with free-rectangle placements at 0°
+or 90°. It also tries groups of four matching parts with alternate rotations.
+It prefers fewer sheets, then more parts on earlier sheets, then smaller
+occupied bounding areas. Above 256 parts or when a search reaches its
+work limit, the row layout remains available. These heuristics do not
+guarantee an optimal layout.
+
+**Contours** starts from the selected rectangular layout and tries to empty
+sheets using exterior cut profiles. It respects margins and spacing, treats
+holes as occupied and retains a change only when it saves a sheet. The
+reported savings are relative to the selected rectangular layout.
+
+The result includes the margin, spacing, original rectangular sheet count and
+number of sheets saved. `nesting_rectangular_parts` lists parts that used their
+bounding rectangles for contour checks. A `nesting_fallback` value of
+`no_clear_placement` means the search found no further complete move.
+`search_budget_exhausted` means the search reached its work limit. Both
+keep the last complete layout, including any earlier savings.
+
+Material utilization divides net part area, with openings and dowel holes deducted, by the full stock area including margins. It appears per sheet and for the full job in the export result and on each sheet’s DXF guide.
+
+If a fitted outline cannot be measured on a stack without dowels, SlabLabs
+takes a fresh section of the generated solids and reports the affected labels
+in `recovered_sheet_parts`. The island count must match. Unresolved open
+paths and missing, duplicated or mismatched part labels stop sheet output.
+The SVG option remains a preview.
+
+For more than 36 possible interlock island pairs, the lightweight dialog defers full checks to Preview/Run. Numbered previews may reuse a section within a single axis-aligned rectangular-box preview; hollow, dowelled, interlocked and nonuniform cuts use the standard path. Run regenerates every retained layer.
+
+Results include `units`, `max_slices`, `planned_slices`, `slice_sets`, `part_labels`, and `stack_labels` for stacked jobs. `interlocking.joint_ids` identifies verified pairs; rejected crossings include their ID and reason. `assembly_steps` and `assembly_map` carry step status, station, sheet, rotation, direction and slot roots in mm. `insertion.clear` and issue lists report the straight-path result. Preserve label identity across omissions; geometry edits can change island suffixes.
+
+See [release evidence](tests/release-evidence.md) for the tested host, reusable commands and remaining acceptance checks.

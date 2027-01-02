@@ -300,6 +300,195 @@ fn half_section(edges: &[BoundarySegment], cut: f64) -> Result<Vec<Vec<[f64; 2]>
     sheet_export::cut_rings(segments)
 }
 
+struct CadFace {
+    normal: [f64; 3],
+    edges: Vec<([f64; 3], [f64; 3])>,
+}
+
+fn cad_distance2(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
+fn planar_cad_faces(raw_faces: &Value, raw_edges: &Value) -> Option<Vec<CadFace>> {
+    let faces = raw_faces["faces"].as_array()?;
+    let edges = raw_edges["edges"].as_array()?;
+    if faces.is_empty() || edges.is_empty() {
+        return None;
+    }
+    let mut names = std::collections::BTreeMap::new();
+    let mut result = Vec::new();
+    let mut vertices = Vec::new();
+    let mut weld = |point| {
+        if let Some(&vertex) = vertices.iter().find(|&&v| cad_distance2(v, point) <= 1e-10) {
+            vertex
+        } else {
+            vertices.push(point);
+            point
+        }
+    };
+    for face in faces {
+        if face["exact"] != true || face["surface_type"] != "plane" {
+            return None;
+        }
+        let normal = vec3(&face["plane_normal"]).ok()?;
+        if dot(normal, normal) < 1e-12 {
+            return None;
+        }
+        if names.insert(face["name"].as_str()?, result.len()).is_some() {
+            return None;
+        }
+        result.push(CadFace {
+            normal: normalize_unchecked(normal),
+            edges: Vec::new(),
+        });
+    }
+    for edge in edges {
+        let a = weld(vec3(&edge["start"]).ok()?);
+        let b = weld(vec3(&edge["end"]).ok()?);
+        let length = cad_distance2(a, b).sqrt();
+        if length <= 1e-7 || (edge["length"].as_f64()? - length).abs() > 1e-5 {
+            return None;
+        }
+        let owners: Vec<_> = edge["name"].as_str()?.split('|').collect();
+        if owners.len() != 2 || owners[0] == owners[1] {
+            return None;
+        }
+        for owner in owners {
+            result[*names.get(owner)?].edges.push((a, b));
+        }
+    }
+    for face in &result {
+        if face.edges.len() < 3 {
+            return None;
+        }
+        let origin = face.edges[0].0;
+        for point in face.edges.iter().flat_map(|&(a, b)| [a, b]) {
+            if (dot(point, face.normal) - dot(origin, face.normal)).abs() > 1e-5 {
+                return None;
+            }
+            if face
+                .edges
+                .iter()
+                .flat_map(|&(a, b)| [a, b])
+                .filter(|&p| cad_distance2(p, point) <= 1e-10)
+                .count()
+                != 2
+            {
+                return None;
+            }
+        }
+    }
+    Some(result)
+}
+
+// Intersect exact, straight CAD boundaries at the requested plane, including
+// coincident edges. Face parity preserves holes and concave/multiple sections.
+fn planar_cad_section(
+    faces: &[CadFace],
+    frame: interlock::Family,
+    offset: f64,
+) -> Option<Vec<BoundarySegment>> {
+    let mut segments: Vec<BoundarySegment> = Vec::new();
+    for face in faces {
+        let along = cross(face.normal, frame.normal);
+        if dot(along, along) < 1e-16 {
+            continue;
+        }
+        let drop = (0..3).max_by(|&a, &b| face.normal[a].abs().total_cmp(&face.normal[b].abs()))?;
+        let project = |p: [f64; 3]| [p[(drop + 1) % 3], p[(drop + 2) % 3]];
+        let boundary: Vec<_> = face
+            .edges
+            .iter()
+            .map(|&(a, b)| BoundarySegment {
+                a: project(a),
+                b: project(b),
+            })
+            .collect();
+        let contains = |p: [f64; 2]| {
+            let mut inside = false;
+            for edge in &boundary {
+                let (a, b) = (edge.a, edge.b);
+                let delta = [b[0] - a[0], b[1] - a[1]];
+                let t = ((p[0] - a[0]) * delta[0] + (p[1] - a[1]) * delta[1]) / distance2(a, b);
+                if (0. ..=1.).contains(&t)
+                    && distance2(p, [a[0] + t * delta[0], a[1] + t * delta[1]]) <= 1e-10
+                {
+                    return true;
+                }
+                if (a[1] > p[1]) != (b[1] > p[1])
+                    && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+                {
+                    inside = !inside;
+                }
+            }
+            inside
+        };
+        let mut points = Vec::new();
+        for &(a, b) in &face.edges {
+            let da = dot(a, frame.normal) - offset;
+            let db = dot(b, frame.normal) - offset;
+            let mut add = |p| {
+                if !points.iter().any(|&q| cad_distance2(p, q) <= 1e-10) {
+                    points.push(p);
+                }
+            };
+            if da.abs() <= 1e-7 {
+                add(a);
+            }
+            if db.abs() <= 1e-7 {
+                add(b);
+            }
+            if da.abs() > 1e-7 && db.abs() > 1e-7 && (da < 0.) != (db < 0.) {
+                let t = da / (da - db);
+                add(std::array::from_fn(|i| a[i] + t * (b[i] - a[i])));
+            }
+        }
+        points.sort_by(|&a, &b| dot(a, along).total_cmp(&dot(b, along)));
+        for pair in points.windows(2) {
+            let midpoint = std::array::from_fn(|i| (pair[0][i] + pair[1][i]) / 2.);
+            if !contains(project(midpoint)) {
+                continue;
+            }
+            let project_section = |p| [dot(p, frame.axes.0), dot(p, frame.axes.1)];
+            let edge = BoundarySegment {
+                a: project_section(pair[0]),
+                b: project_section(pair[1]),
+            };
+            if distance2(edge.a, edge.b) > 1e-10
+                && !segments.iter().any(|s| {
+                    distance2(s.a, edge.a) <= 1e-10 && distance2(s.b, edge.b) <= 1e-10
+                        || distance2(s.a, edge.b) <= 1e-10 && distance2(s.b, edge.a) <= 1e-10
+                })
+            {
+                segments.push(edge);
+            }
+        }
+    }
+    if segments.is_empty()
+        || segments.iter().flat_map(|s| [s.a, s.b]).any(|p| {
+            segments
+                .iter()
+                .flat_map(|s| [s.a, s.b])
+                .filter(|&q| distance2(p, q) <= 1e-10)
+                .count()
+                != 2
+        })
+    {
+        return None;
+    }
+    let rings = sheet_export::cut_rings(segments).ok()?;
+    Some(closed_edges(&rings))
+}
+
+fn cad_section_error(rib: usize, angle: f64, detail: &str) -> PluginError {
+    invalid(
+        "section",
+        format!(
+            "R-{rib} at {angle:.3}°: SolidCraft returned an incomplete CAD section, and exact planar-face recovery could not build a closed outline. The requested rib angle is unchanged. Check body closure; curved faces or edges cannot use this recovery. Details: {detail}"
+        ),
+    )
+}
+
 fn read_edges(
     source: &str,
     name: &str,
@@ -364,6 +553,7 @@ pub(super) fn create_sections(
     let mut cuts = Vec::new();
     let mut intersects = false;
     let mut missed = Vec::new();
+    let mut recovery_faces = None;
     for i in 1..=config.count {
         checkpoint(false)?;
         let frame = config.family(i);
@@ -399,20 +589,46 @@ pub(super) fn create_sections(
                 closed_edges(&loops)
             }
         } else {
-            read_edges(
+            let fitted = read_edges(
                 source,
                 &format!("{name} Section"),
                 frame,
                 offset,
                 repair_limit,
                 i,
-            )
-            .map_err(|error| {
-                invalid(
-                    "section",
-                    format!("R-{i}: {}", plugin_error_message(&error)),
-                )
-            })?
+            );
+            match fitted {
+                Ok(edges)
+                    if !edges.is_empty()
+                        || !mesh_plane_crosses_triangles(mesh, frame.normal, offset) =>
+                {
+                    edges
+                }
+                Err(error) if !is_invalid_section_error(&error) => return Err(error),
+                failed => {
+                    if recovery_faces.is_none() {
+                        let faces = run_json("model.faces", json!({"body":source}))?;
+                        let edges = run_json("model.edges", json!({"body":source}))?;
+                        recovery_faces = Some(planar_cad_faces(&faces, &edges));
+                    }
+                    let edges = recovery_faces
+                        .as_ref()
+                        .and_then(Option::as_ref)
+                        .and_then(|faces| planar_cad_section(faces, frame, offset))
+                        .ok_or_else(|| {
+                            cad_section_error(
+                                i,
+                                config.angle(i),
+                                &failed
+                                    .err()
+                                    .map(|e| plugin_error_message(&e))
+                                    .unwrap_or_else(|| "No section curves were returned.".into()),
+                            )
+                        })?;
+                    diagnostics.push(diagnostic("section_recovered",format!("Exact CAD face-boundary recovery at {:.3}°; requested rib plane unchanged.",config.angle(i))));
+                    edges
+                }
+            }
         };
         intersects |= axis_crosses(&edges, axis_x);
         let mut loops = half_section(&edges, axis_x + config.clearance).map_err(|why| {
@@ -514,6 +730,146 @@ pub(super) fn create_sections(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prism_faces(rings: &[Vec<[f64; 2]>]) -> (Value, Value) {
+        let mut faces = vec![
+            json!({"name":"bottom","exact":true,"surface_type":"plane","plane_normal":[0,0,-1]}),
+            json!({"name":"top","exact":true,"surface_type":"plane","plane_normal":[0,0,1]}),
+        ];
+        let mut edges = Vec::new();
+        for (r, ring) in rings.iter().enumerate() {
+            for i in 0..ring.len() {
+                let a = ring[i];
+                let b = ring[(i + 1) % ring.len()];
+                let side = format!("side{r}-{i}");
+                let previous = format!("side{r}-{}", (i + ring.len() - 1) % ring.len());
+                let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                faces.push(json!({"name":side,"exact":true,"surface_type":"plane","plane_normal":[(b[1]-a[1])/length,(a[0]-b[0])/length,0]}));
+                for (cap, z) in [("bottom", -10.), ("top", 10.)] {
+                    edges.push(json!({"name":format!("{cap}|{side}"),"start":[a[0],a[1],z],"end":[b[0],b[1],z],"length":length}));
+                }
+                edges.push(json!({"name":format!("{previous}|{side}"),"start":[a[0],a[1],-10],"end":[a[0],a[1],10],"length":20}));
+            }
+        }
+        (json!({"faces":faces}), json!({"edges":edges}))
+    }
+
+    #[test]
+    fn exact_cad_section_keeps_edge_aligned_plane_and_offset() {
+        let ring = vec![[-10., 3.], [0., -7.], [10., 3.], [0., 13.]];
+        let (faces, edges) = prism_faces(&[ring]);
+        let source = planar_cad_faces(&faces, &edges).unwrap();
+        let frame = Config::new(&json!({"radial_axis_y_mm":3,"radial_count":4}), 3.)
+            .unwrap()
+            .family(1);
+        let rings =
+            sheet_export::cut_rings(planar_cad_section(&source, frame, -3.).unwrap()).unwrap();
+        assert_eq!(rings.len(), 1);
+        assert_eq!(frame.axes.0, [1., 0., 0.]);
+        let bounds = rings[0].iter().fold(
+            ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+            |(mut lo, mut hi), p| {
+                for i in 0..2 {
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
+                }
+                (lo, hi)
+            },
+        );
+        assert_eq!(bounds, ([-10., -10.], [10., 10.]));
+        assert!(
+            slice_diagnostic_summary(&[SliceDiagnostic {
+                set: 'R',
+                slice_number: 1,
+                offset_mm: -3.,
+                kind: "section_recovered",
+                detail: "Exact CAD recovery".into()
+            }])
+            .is_empty()
+        );
+        let mut result = json!({"job_revision":"test","interlocking":{},"insertion":{},"slice_diagnostics":[{"set":"R","slice":1,"kind":"section_recovered"}]}).as_object().unwrap().clone();
+        let findings = export_findings(&result);
+        assert_eq!(findings[0]["severity"], "information");
+        assert_eq!(review_export("test", &findings, &json!({})), "clear");
+        result["slice_diagnostics"][0]["kind"] = json!("invalid");
+        assert_eq!(
+            review_export(
+                "test",
+                &export_findings(&result),
+                &json!({"acknowledge_warnings":true,"review_revision":"test"})
+            ),
+            "blocked"
+        );
+    }
+
+    #[test]
+    fn exact_cad_section_preserves_holes_and_disconnected_material() {
+        let outside = vec![[-10., -10.], [10., -10.], [10., 10.], [-10., 10.]];
+        let hole = vec![[-3., -3.], [3., -3.], [3., 3.], [-3., 3.]];
+        let concave = vec![
+            [-10., -10.],
+            [10., -10.],
+            [10., 10.],
+            [3., 10.],
+            [3., -3.],
+            [-3., -3.],
+            [-3., 10.],
+            [-10., 10.],
+        ];
+        let frame = Config::new(&json!({}), 3.).unwrap().family(1);
+        let (faces, edges) = prism_faces(&[outside.clone(), hole.clone()]);
+        let source = planar_cad_faces(&faces, &edges).unwrap();
+        assert_eq!(
+            sheet_export::cut_rings(planar_cad_section(&source, CENTER, 10.).unwrap())
+                .unwrap()
+                .len(),
+            2
+        );
+        for polygons in [vec![outside, hole], vec![concave]] {
+            let (faces, edges) = prism_faces(&polygons);
+            let source = planar_cad_faces(&faces, &edges).unwrap();
+            let rings =
+                sheet_export::cut_rings(planar_cad_section(&source, frame, 0.).unwrap()).unwrap();
+            assert_eq!(rings.len(), 2);
+            assert!(rings.iter().all(|r| r.iter().all(|p| p[0].abs() >= 3.)));
+        }
+    }
+
+    #[test]
+    fn exact_cad_recovery_rejects_open_and_curved_topology() {
+        let (mut faces, edges) =
+            prism_faces(&[vec![[-10., -10.], [10., -10.], [10., 10.], [-10., 10.]]]);
+        faces["faces"][0]["surface_type"] = json!("cylinder");
+        assert!(planar_cad_faces(&faces, &edges).is_none());
+        faces["faces"].as_array_mut().unwrap().remove(0);
+        assert!(planar_cad_faces(&faces, &edges).is_none());
+        let error = plugin_error_message(&cad_section_error(
+            1,
+            0.,
+            "Open endpoint has no partner within 0.01 mm",
+        ));
+        assert!(
+            error.contains("R-1 at 0.000°")
+                && error.contains("angle is unchanged")
+                && error.contains("closed")
+        );
+    }
+
+    #[test]
+    fn exact_cad_section_welds_imported_dodecahedron_endpoints() {
+        let raw: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/radial-dodecahedron.topology")).unwrap();
+        let faces = planar_cad_faces(&raw[0], &raw[1]).unwrap();
+        let config = Config::new(&json!({"radial_count":4}), 3.).unwrap();
+        for i in 1..=4 {
+            let edges = planar_cad_section(&faces, config.family(i), 0.).unwrap();
+            let rings = sheet_export::cut_rings(edges).unwrap();
+            assert_eq!(rings.len(), 1);
+            assert_eq!(rings[0].len(), 6);
+            assert!(rings[0].iter().any(|p| p[1] > 249.999));
+            assert!(rings[0].iter().any(|p| p[1] < -249.999));
+        }
+    }
 
     #[test]
     fn radial_clipping_keeps_islands_and_opens_a_cut_hole() {

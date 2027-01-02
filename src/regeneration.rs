@@ -335,6 +335,7 @@ pub(super) struct Job {
     replaced: bool,
     stale: bool,
     edited: bool,
+    folded: Option<Value>,
 }
 impl Job {
     pub fn begin(
@@ -442,6 +443,7 @@ impl Job {
                         "Spline S-",
                         "Spline C-",
                         "Spline slot ",
+                        "Folded ",
                         "Sheet ",
                         "Dowel Hole ",
                         "Interlock ",
@@ -456,6 +458,7 @@ impl Job {
             n += 1;
         };
         SERIES.set(n);
+        let folded = old.get("folded").filter(|s| s["body"] == source).cloned();
         Ok(Self {
             hide,
             output,
@@ -465,6 +468,7 @@ impl Job {
             replaced: replacing && !preview,
             stale,
             edited: edited(old, design),
+            folded,
         })
     }
     pub fn require_valid_replacement(&self, review: &str) -> Result<(), PluginError> {
@@ -491,7 +495,10 @@ impl Job {
         let d = inspect()?;
         let t = tree()?;
         let inv = inventory(&ids, &t, &d, &self.source);
-        let record = json!({"schema":1,"source":self.source,"source_key":self.key,"settings":self.settings,"output":self.output,"layout":layout.map(|v|&v["component"]),"revision":d["revision"],"ids":ids,"output_key":output_key(&d,inv.as_ref().unwrap_or(&Value::Null)),"inventory":inv});
+        let mut record = json!({"schema":1,"source":self.source,"source_key":self.key,"settings":self.settings,"output":self.output,"layout":layout.map(|v|&v["component"]),"revision":d["revision"],"ids":ids,"output_key":output_key(&d,inv.as_ref().unwrap_or(&Value::Null)),"inventory":inv});
+        if let Some(folded) = &self.folded {
+            record["folded"] = folded.clone();
+        }
         checkpoint(true)?;
         if !self.hide.is_empty() {
             run_json(
@@ -566,7 +573,7 @@ mod tests {
             settings_key(&json!({"compensation_mode":"SlabLabs"})),
             settings_key(&json!({"compensation_mode":"External"}))
         );
-        let mut p = json!({"slice_count":3});
+        let mut p = json!({"distribution":"count","slice_count":3});
         let key = settings_key(&p);
         p["confirm_replace"] = json!(true);
         assert_eq!(key, settings_key(&p));

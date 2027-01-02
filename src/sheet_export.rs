@@ -37,6 +37,8 @@ impl Label {
 struct Sheet {
     cuts: Vec<(bool, Cut)>,
     labels: Vec<Label>,
+    fold_labels: Vec<Label>,
+    folds: Vec<(String, [[f64; 2]; 2])>,
 }
 
 pub(super) fn cut_rings(
@@ -79,6 +81,7 @@ pub(super) struct Layout<'a> {
     width: f64,
     height: f64,
     sheets: Vec<Sheet>,
+    underside: bool,
 }
 
 impl<'a> Layout<'a> {
@@ -86,6 +89,15 @@ impl<'a> Layout<'a> {
         sheets: &'a [PackSheet],
         width: f64,
         height: f64,
+    ) -> Result<Self, PluginError> {
+        Self::for_face(sheets, width, height, false)
+    }
+
+    pub(super) fn for_face(
+        sheets: &'a [PackSheet],
+        width: f64,
+        height: f64,
+        underside: bool,
     ) -> Result<Self, PluginError> {
         let mut pages = Vec::new();
         for packed in sheets {
@@ -147,11 +159,11 @@ impl<'a> Layout<'a> {
                 if !sheet.cuts[first_cut..].iter().any(|(hole, _)| !hole) {
                     return Err(path_error());
                 }
-                for entity in part
-                    .entities
-                    .iter()
-                    .filter(|entity| entity.kind == "TEXT" && entity.layer != "SEAM_IDS")
-                {
+                for entity in part.entities.iter().filter(|entity| {
+                    entity.kind == "TEXT"
+                        && entity.layer != "SEAM_IDS"
+                        && entity.layer != "FOLD_IDS"
+                }) {
                     let value = |code| {
                         entity
                             .pairs
@@ -179,7 +191,8 @@ impl<'a> Layout<'a> {
                             text: text.into(),
                             center: placement_point(placement, [x, y]),
                             height,
-                            rotated: placement.rotate,
+                            rotated: placement.rotate
+                                || number(50).is_some_and(|angle| angle.rem_euclid(180.) == 90.),
                         });
                     }
                 }
@@ -189,6 +202,59 @@ impl<'a> Layout<'a> {
                         format!("Expected one guide for {}", part.label),
                     ));
                 }
+                for entity in part.entities.iter().filter(|e| {
+                    e.layer == "FOLD_IDS"
+                        || matches!(
+                            e.layer.as_str(),
+                            "FOLD_MOUNTAIN" | "FOLD_VALLEY" | "TAB_FOLD"
+                        )
+                        || e.layer
+                            == if underside {
+                                "POSITIONING_BOTTOM"
+                            } else {
+                                "POSITIONING"
+                            }
+                }) {
+                    let value = |code| {
+                        entity
+                            .pairs
+                            .iter()
+                            .find(|p| p.0 == code)
+                            .map(|p| p.1.as_str())
+                    };
+                    let number = |code| {
+                        value(code)
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .filter(|v| v.is_finite())
+                    };
+                    let a = [
+                        number(10).ok_or_else(path_error)?,
+                        number(20).ok_or_else(path_error)?,
+                    ];
+                    if entity.layer == "FOLD_IDS" && entity.kind == "TEXT" {
+                        let text = value(1).ok_or_else(path_error)?;
+                        if !text.is_ascii() || text.chars().any(char::is_control) {
+                            return Err(path_error());
+                        }
+                        sheet.fold_labels.push(Label {
+                            text: text.into(),
+                            center: placement_point(placement, a),
+                            height: number(40).filter(|v| *v > 0.).ok_or_else(path_error)?,
+                            rotated: placement.rotate,
+                        });
+                    } else if entity.kind == "LINE" {
+                        let b = [
+                            number(11).ok_or_else(path_error)?,
+                            number(21).ok_or_else(path_error)?,
+                        ];
+                        sheet.folds.push((
+                            entity.layer.clone(),
+                            [placement_point(placement, a), placement_point(placement, b)],
+                        ));
+                    } else {
+                        return Err(path_error());
+                    }
+                }
             }
             pages.push(sheet);
         }
@@ -197,6 +263,7 @@ impl<'a> Layout<'a> {
             width,
             height,
             sheets: pages,
+            underside,
         })
     }
 
@@ -245,7 +312,7 @@ impl<'a> Layout<'a> {
         direction2: Option<[f64; 3]>,
         usage: &[Option<f64>],
     ) -> Vec<u8> {
-        super::multi_layout_dxf(
+        super::multi_layout_dxf_content(
             self.packed,
             self.width,
             self.height,
@@ -253,6 +320,11 @@ impl<'a> Layout<'a> {
             direction2,
             direction2.is_some(),
             usage,
+            if self.underside {
+                super::SheetDxfContent::Underside
+            } else {
+                super::SheetDxfContent::All
+            },
         )
     }
 
@@ -265,13 +337,36 @@ impl<'a> Layout<'a> {
         let mut svg = format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 {width} {height}" role="img"><title>SlabLabs sheet layout</title><rect width="{width}" height="{height}" fill="#eef2f6"/>"##
         );
+        if self.underside {
+            svg = svg.replace("SlabLabs sheet layout", "UNDERSIDE - registered left/right sheet flip - engraving only; grey contours are references");
+        }
+        if self
+            .sheets
+            .iter()
+            .any(|s| !s.folds.is_empty() || !s.fold_labels.is_empty())
+        {
+            svg = svg.replacen(
+                "width=\"100%\"",
+                &format!("width=\"{width}mm\" height=\"{height}mm\""),
+                1,
+            );
+        }
         for (i, sheet) in self.sheets.iter().enumerate() {
             let top = i as f64 * pitch + pad * 1.5;
-            let info = utilization_percent(usage[i], w * h)
+            let mut info = utilization_percent(usage[i], w * h)
                 .map_or_else(String::new, |percent| format!(" | {percent:.1}% utilized"));
+            if self.underside {
+                info = " | UNDERSIDE - LEFT/RIGHT FLIP - ENGRAVE ONLY".into();
+            }
             write!(svg, r##"<g transform="translate({pad} {top})"><text y="{}" font-family="sans-serif" font-size="{}" fill="#192b3a">Sheet {} of {} | {w} × {h} mm{info}</text><rect width="{w}" height="{h}" fill="white" stroke="#718496" stroke-width="0.35"/><rect x="{margin}" y="{margin}" width="{}" height="{}" fill="none" stroke="#a9b5c3" stroke-width="0.35" stroke-dasharray="2 2"/>"##, -pad * 0.45, pad * 0.53, i + 1, self.sheets.len(), w - 2.0 * margin, h - 2.0 * margin).unwrap();
             for (hole, cut) in &sheet.cuts {
-                let color = if *hole { "#185abd" } else { "#bd2830" };
+                let color = if self.underside {
+                    "#a0a0a0"
+                } else if *hole {
+                    "#185abd"
+                } else {
+                    "#bd2830"
+                };
                 match cut {
                     Cut::Circle {
                         center: [x, y],
@@ -293,12 +388,16 @@ impl<'a> Layout<'a> {
                     }
                 }
             }
+            for (layer, [a, b]) in &sheet.folds {
+                let (color, dash) = fold_style(layer);
+                write!(svg, r##"<g data-layer="{layer}" fill="none" stroke="{color}" stroke-width="0.25" stroke-dasharray="{dash}"><path d="M {} {} L {} {}"/></g>"##,a[0],h-a[1],b[0],h-b[1]).unwrap();
+            }
             for Label {
                 text,
                 center: [x, y],
                 height,
                 rotated,
-            } in &sheet.labels
+            } in sheet.labels.iter().chain(&sheet.fold_labels)
             {
                 let y = h - y;
                 let angle = if *rotated { -90 } else { 0 };
@@ -342,7 +441,9 @@ impl<'a> Layout<'a> {
 "
             );
             for (hole, cut) in &sheet.cuts {
-                content.push_str(if *hole {
+                content.push_str(if self.underside {
+                    "0.63 0.63 0.63 RG\n"
+                } else if *hole {
                     "0 0 1 RG
 "
                 } else {
@@ -351,7 +452,16 @@ impl<'a> Layout<'a> {
                 });
                 cut.write_pdf(&mut content);
             }
-            for label in &sheet.labels {
+            for (layer, [a, b]) in &sheet.folds {
+                let (rgb, dash) = fold_print_style(layer);
+                writeln!(
+                    content,
+                    "% {layer}\nq {rgb} RG [{dash}] 0 d 0.1 w {:.8} {:.8} m {:.8} {:.8} l S Q",
+                    a[0], a[1], b[0], b[1]
+                )
+                .unwrap();
+            }
+            for label in sheet.labels.iter().chain(&sheet.fold_labels) {
                 let [x, y] = label.center;
                 let (text, offset_x, offset_y) = label.courier_text();
                 let matrix = if label.rotated { "0 1 -1 0" } else { "1 0 0 1" };
@@ -361,6 +471,9 @@ impl<'a> Layout<'a> {
                     label.height
                 )
                 .unwrap();
+            }
+            if self.underside {
+                content.push_str("0 0 0 rg BT /F1 3 Tf 5 5 Td (UNDERSIDE - LEFT/RIGHT FLIP - ENGRAVE ONLY; GREY = REFERENCE) Tj ET\n");
             }
             content.push_str(
                 "Q
@@ -434,7 +547,7 @@ gsave
                 height.ceil()
             );
             for (hole, cut) in &sheet.cuts {
-                eps.push_str(if *hole {
+                eps.push_str(if self.underside { "0.63 0.63 0.63 setrgbcolor\n" } else if *hole {
                     "0 0 1 setrgbcolor
 "
                 } else {
@@ -468,7 +581,11 @@ gsave
 ",
                 );
             }
-            for label in &sheet.labels {
+            for (layer, [a,b]) in &sheet.folds {
+                let (rgb,dash) = fold_print_style(layer);
+                writeln!(eps, "% {layer}\ngsave {rgb} setrgbcolor [{dash}] 0 setdash newpath {:.8} {:.8} moveto {:.8} {:.8} lineto stroke grestore",a[0],a[1],b[0],b[1]).unwrap();
+            }
+            for label in sheet.labels.iter().chain(&sheet.fold_labels) {
                 let [x, y] = label.center;
                 let angle = if label.rotated { 90 } else { 0 };
                 let (text, offset_x, offset_y) = label.courier_text();
@@ -479,6 +596,7 @@ gsave
                 )
                 .unwrap();
             }
+            if self.underside { eps.push_str("0 0 0 setrgbcolor /Courier findfont 3 scalefont setfont 5 5 moveto (UNDERSIDE - LEFT/RIGHT FLIP - ENGRAVE ONLY; GREY = REFERENCE) show\n"); }
             eps.push_str(
                 "grestore
 showpage
@@ -487,6 +605,25 @@ showpage
             );
             eps.into_bytes()
         })
+    }
+}
+
+fn fold_style(layer: &str) -> (&'static str, &'static str) {
+    match layer {
+        "POSITIONING" => ("#009eaa", "none"),
+        "POSITIONING_BOTTOM" => ("#a329a3", "none"),
+        "FOLD_MOUNTAIN" => ("#247449", "4 1"),
+        "FOLD_VALLEY" => ("#185abd", "4 1 1 1"),
+        _ => ("#a329a3", "1 1"),
+    }
+}
+fn fold_print_style(layer: &str) -> (&'static str, &'static str) {
+    match layer {
+        "POSITIONING" => ("0 0.62 0.67", ""),
+        "POSITIONING_BOTTOM" => ("0.64 0.16 0.64", ""),
+        "FOLD_MOUNTAIN" => ("0.14 0.45 0.29", "4 1"),
+        "FOLD_VALLEY" => ("0.09 0.35 0.74", "4 1 1 1"),
+        _ => ("0.64 0.16 0.64", "1 1"),
     }
 }
 
@@ -532,6 +669,87 @@ impl Cut {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn folded_guides_stay_separate_in_every_format() {
+        use super::*;
+        use crate::{DxfEntity, DxfPart, Placement, SheetDxfContent, text_entity};
+        let mut entities = vec![
+            DxfEntity {
+                kind: "LWPOLYLINE".into(),
+                layer: "OUTLINE".into(),
+                pairs: vec![
+                    (90, "4".into()),
+                    (70, "1".into()),
+                    (10, "0".into()),
+                    (20, "0".into()),
+                    (10, "100".into()),
+                    (20, "0".into()),
+                    (10, "100".into()),
+                    (20, "100".into()),
+                    (10, "0".into()),
+                    (20, "100".into()),
+                ],
+            },
+            text_entity("N-1", [50., 50.], 3.),
+        ];
+        for (i, layer) in ["FOLD_MOUNTAIN", "FOLD_VALLEY", "TAB_FOLD"]
+            .iter()
+            .enumerate()
+        {
+            let y = (i + 1) * 20;
+            entities.push(DxfEntity {
+                kind: "LINE".into(),
+                layer: (*layer).into(),
+                pairs: vec![
+                    (10, "0".into()),
+                    (20, y.to_string()),
+                    (11, "100".into()),
+                    (21, y.to_string()),
+                ],
+            });
+        }
+        let mut label = text_entity("E01", [20., 30.], 2.);
+        label.layer = "FOLD_IDS".into();
+        entities.push(label);
+        let part = DxfPart {
+            slice: 1,
+            label: "N-1".into(),
+            entities,
+            min_x: 0.,
+            min_y: 0.,
+            max_x: 100.,
+            max_y: 100.,
+        };
+        let sheets = vec![PackSheet {
+            placements: vec![Placement {
+                part,
+                x: 5.,
+                y: 5.,
+                rotate: false,
+            }],
+            ..Default::default()
+        }];
+        let layout = Layout::new(&sheets, 120., 120.).unwrap();
+        layout.check_inventory(&["N-1".into()]).unwrap();
+        let cut = layout.sheet_dxf(0, None, SheetDxfContent::Cut);
+        let guide = layout.sheet_dxf(0, None, SheetDxfContent::Guides);
+        let svg = String::from_utf8(layout.svg(5., &[Some(10000.)])).unwrap();
+        let pdf = String::from_utf8(layout.pdf().unwrap()).unwrap();
+        let eps = String::from_utf8(layout.eps().next().unwrap()).unwrap();
+        for layer in ["FOLD_MOUNTAIN", "FOLD_VALLEY", "TAB_FOLD"] {
+            assert!(!cut.contains(&format!("8\n{layer}\n")));
+            assert!(guide.contains(&format!("8\n{layer}\n")));
+            assert!(svg.contains(&format!("data-layer=\"{layer}\"")));
+            assert!(pdf.contains(&format!("% {layer}")));
+            assert!(eps.contains(&format!("% {layer}")));
+        }
+        assert!(!guide.contains("8\nOUTLINE\n"));
+        let mountain = layout.sheet_dxf(0, None, SheetDxfContent::Layer("FOLD_MOUNTAIN"));
+        assert!(mountain.contains("8\nFOLD_MOUNTAIN\n"));
+        assert!(!mountain.contains("8\nTAB_FOLD\n") && !mountain.contains("8\nOUTLINE\n"));
+        assert!(svg.contains("mm\" height=\""));
+        assert!(svg.contains("stroke-dasharray"));
+    }
     use super::*;
     use crate::{DxfEntity, DxfPart, Placement, SheetDxfContent, circle_entity, text_entity};
 

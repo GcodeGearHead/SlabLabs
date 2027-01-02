@@ -81,7 +81,9 @@ struct PackSheet {
 
 mod assembly;
 mod curved;
+mod folded;
 mod interlock;
+mod positioning;
 mod profiles;
 mod radial;
 mod regeneration;
@@ -123,6 +125,13 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         let profile_only = profiles::dialog(&mut values, &mut patches);
         profiles::slice_mode_dialog(&mut values, &mut patches);
         if profile_only {
+            return Ok(Value::Object(patches).to_string());
+        }
+        if folded::active(&values) {
+            if let Err(error) = folded::dialog(&mut values, &mut patches) {
+                patches.entry("folded_cut_edges").or_insert(json!({}))["hint"] =
+                    json!(plugin_error_message(&error));
+            }
             return Ok(Value::Object(patches).to_string());
         }
         let radial_mode = radial::active(&values);
@@ -200,8 +209,13 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             "set2_rotation_z_deg",
             "set2_spacing_auto_reference_mm",
         ] {
-            patches.entry(key).or_insert(json!({}))["visible"] =
-                json!(second_enabled && key != "set2_spacing_auto_reference_mm");
+            let active = match key {
+                "set2_slice_count" => values["set2_distribution"] == "count",
+                "set2_spacing_mm" => values["set2_distribution"] != "count",
+                "set2_spacing_auto_reference_mm" => false,
+                _ => true,
+            };
+            patches.entry(key).or_insert(json!({}))["visible"] = json!(second_enabled && active);
         }
         let omit_b = patches.entry("omit_slices_b").or_insert(json!({}));
         omit_b["visible"] = json!(second_enabled);
@@ -226,17 +240,10 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             ""
         });
         let custom_material = preset(&values, "material_profile") == "Custom";
-        let custom_sheet = preset(&values, "sheet_preset") == "Custom";
         patches.insert(
             "material_thickness_mm".into(),
             json!({"visible": custom_material}),
         );
-        for field in ["sheet_width_mm", "sheet_height_mm"] {
-            patches.insert(
-                field.into(),
-                json!({"visible": custom_sheet && values["sheet_sizing"] == "Fixed"}),
-            );
-        }
         let mode = size_mode(&values);
         patches.insert(
             "size_longest_mm".into(),
@@ -259,21 +266,6 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 Err(error) => {
                     patches.entry("radial_exclusions").or_insert(json!({}))["hint"] =
                         json!(plugin_error_message(&error))
-                }
-            }
-        }
-        for key in if second_enabled {
-            vec!["spacing_mm", "set2_spacing_mm"]
-        } else {
-            vec!["spacing_mm"]
-        } {
-            if values
-                .get(key)
-                .and_then(Value::as_f64)
-                .is_some_and(|spacing| spacing < thickness)
-            {
-                if standard_mode {
-                    patches.entry(key).or_insert(json!({}))["value"] = json!(thickness);
                 }
             }
         }
@@ -391,20 +383,34 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             "rotation_z_deg",
         )?;
         let (low1, high1) = projected_bounds(min, max, direction1);
-        let count_capacity = |key, extent| {
-            interlock::count_clearance(&values, key, thickness)
+        let count_capacity = |values: &Value, key, extent| {
+            interlock::count_clearance(values, key, thickness)
                 .map_or(0, |shape| slice_count_capacity(extent, thickness, shape))
         };
-        let max1 = count_capacity("distribution", high1 - low1);
-        update_auto_spacing(
-            &mut patches,
-            &values,
-            "spacing_mm",
-            "spacing_auto_reference_mm",
-            "slice_count",
-            high1 - low1,
-            thickness,
-        );
+        let max1 = count_capacity(&values, "distribution", high1 - low1);
+        if values["distribution"] != "count" {
+            update_auto_spacing(
+                &mut patches,
+                &mut values,
+                "spacing_mm",
+                "spacing_auto_reference_mm",
+                thickness,
+            );
+        }
+        if !second_enabled {
+            let summary = match slice_plan(&values, min, max, direction1, thickness, false) {
+                Ok(plan) => {
+                    let n = plan.positions.len() - plan.omitted.len();
+                    let pitch = plan.spacing.unwrap_or(thickness);
+                    json!({"visible":true,"enabled":false,"value":format!("{:.2} mm",n as f64*thickness),
+                        "hint":format!("{n} planned layers × {thickness:.4} mm stock. Sampling pitch {pitch:.2} mm. Target {:.2} mm; difference {:+.2} mm. Glue is excluded; empty sections may reduce the actual layer count.",high1-low1,n as f64*thickness-(high1-low1))})
+                }
+                Err(error) => {
+                    json!({"visible":true,"enabled":false,"value":"Review pitch/settings","hint":plugin_error_message(&error)})
+                }
+            };
+            patches.insert("stacked_height".into(), summary);
+        }
         patches.entry("slice_count").or_insert(json!({}))["hint"] =
             json!(format!("Maximum possible: {max1} slices"));
         if second_enabled {
@@ -415,16 +421,16 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 "set2_rotation_z_deg",
             )?;
             let (low2, high2) = projected_bounds(min, max, direction2);
-            let max2 = count_capacity("set2_distribution", high2 - low2);
-            update_auto_spacing(
-                &mut patches,
-                &values,
-                "set2_spacing_mm",
-                "set2_spacing_auto_reference_mm",
-                "set2_slice_count",
-                high2 - low2,
-                thickness,
-            );
+            let max2 = count_capacity(&values, "set2_distribution", high2 - low2);
+            if values["set2_distribution"] != "count" {
+                update_auto_spacing(
+                    &mut patches,
+                    &mut values,
+                    "set2_spacing_mm",
+                    "set2_spacing_auto_reference_mm",
+                    thickness,
+                );
+            }
             patches.entry("set2_slice_count").or_insert(json!({}))["hint"] =
                 json!(format!("Maximum possible: {max2} slices"));
         }
@@ -624,11 +630,9 @@ fn review_controls(
 
 fn update_auto_spacing(
     patches: &mut serde_json::Map<String, Value>,
-    values: &Value,
+    values: &mut Value,
     spacing_key: &str,
     reference_key: &str,
-    count_key: &str,
-    extent: f64,
     thickness: f64,
 ) {
     let spacing = values
@@ -639,27 +643,28 @@ fn update_auto_spacing(
         .get(reference_key)
         .and_then(Value::as_f64)
         .unwrap_or(-1.0);
-    let initial_default = 3.0_f64.max(thickness);
+    let initial_default = 3.0;
     let automatic = (reference >= 0.0 && (spacing - reference).abs() <= 1e-8)
         || (reference == -1.0 && (spacing - initial_default).abs() <= 1e-8);
     if automatic {
-        let count = values
-            .get(count_key)
-            .and_then(Value::as_u64)
-            .unwrap_or(20)
-            .max(1) as f64;
-        let next = (extent / count).max(thickness);
+        let next = default_pitch(thickness);
+        values[spacing_key] = json!(next);
+        values[reference_key] = json!(next);
         patches.entry(spacing_key).or_insert(json!({}))["value"] = json!(next);
         patches.insert(
             reference_key.into(),
             json!({"value": next, "visible": false}),
         );
     } else {
-        if spacing < thickness {
-            patches.entry(spacing_key).or_insert(json!({}))["value"] = json!(thickness);
-        }
         patches.insert(reference_key.into(), json!({"value": -2, "visible": false}));
     }
+    patches.entry(spacing_key).or_insert(json!({}))["hint"] = json!(format!(
+        "Centre-to-centre pitch; no added gap. Stock is {thickness:.4} mm. Adjust in 0.01 mm increments; pitch cannot be smaller than stock. Finer stock dimensions round upward to the control grid when defaulting."
+    ));
+}
+
+fn default_pitch(thickness: f64) -> f64 {
+    (thickness * 100. - 1e-8).ceil() / 100.
 }
 
 #[derive(Clone)]
@@ -699,7 +704,11 @@ fn preset<'a>(params: &'a Value, field: &str) -> &'a str {
 
 fn material_thickness(params: &Value) -> Result<f64, PluginError> {
     match preset(params, "material_profile") {
-        "Custom" => positive(params, "material_thickness_mm", 3.0),
+        "Custom" => positive(
+            params,
+            "material_thickness_mm",
+            if folded::active(params) { 0.2 } else { 3.0 },
+        ),
         "3 mm" => Ok(3.0),
         "6 mm" => Ok(6.0),
         "9 mm" => Ok(9.0),
@@ -715,7 +724,29 @@ fn material_wall_minimum(params: &Value, thickness: f64) -> Result<f64, PluginEr
 }
 
 fn stock_sheet_size(params: &Value) -> Result<(f64, f64), PluginError> {
-    match preset(params, "sheet_preset") {
+    let selection = preset(params, "sheet_preset");
+    let manual = params["stock_size_source"] == "Manual dimensions";
+    let selection = if selection == "Fixed" {
+        if manual {
+            "Custom"
+        } else {
+            params["stock_size_preset"]
+                .as_str()
+                .unwrap_or("400 × 400 mm")
+        }
+    } else {
+        selection
+    };
+    let selection = if selection.starts_with("saved:")
+        && params["active_stock"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    {
+        "Custom"
+    } else {
+        selection
+    };
+    match selection {
         "Custom" => Ok((
             positive(params, "sheet_width_mm", 400.0)?,
             positive(params, "sheet_height_mm", 400.0)?,
@@ -1334,6 +1365,10 @@ fn export_findings(result: &serde_json::Map<String, Value>) -> Vec<Value> {
         let kind = d["kind"].as_str().unwrap_or("invalid");
         let (severity, remedy) = match kind {
             "omitted" => ("information", "Restore the slice if unintended."),
+            "section_recovered" => (
+                "information",
+                "Exact CAD section recovered at the requested rib plane.",
+            ),
             "radial_miss" => (
                 "critical",
                 "Move the axis, reduce stock thickness or explicitly exclude the missed rib.",
@@ -1707,6 +1742,33 @@ fn preview_piece(
 
 fn run_stack(params: &Value) -> Result<String, PluginError> {
     HOST_CALLS.set(0);
+    if folded::active(params) {
+        return folded::execute(params);
+    }
+    let mut resolved = params.clone();
+    if !radial::active(params) && !curved::active(params) {
+        let thickness = material_thickness(params)?;
+        let mut patches = serde_json::Map::new();
+        if resolved["distribution"] != "count" {
+            update_auto_spacing(
+                &mut patches,
+                &mut resolved,
+                "spacing_mm",
+                "spacing_auto_reference_mm",
+                thickness,
+            );
+        }
+        if resolved["set2_enabled"] == true && resolved["set2_distribution"] != "count" {
+            update_auto_spacing(
+                &mut patches,
+                &mut resolved,
+                "set2_spacing_mm",
+                "set2_spacing_auto_reference_mm",
+                thickness,
+            );
+        }
+    }
+    let params = &resolved;
     validate_inputs(params)?;
     let repair_limit = nonnegative(params, "repair_limit_mm", DEFAULT_REPAIR_MM)?;
     if repair_limit > 0.2 {
@@ -2715,6 +2777,24 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         unreachable!()
     };
     run_result.extend(sections([&set1, &set2]));
+    if !second_enabled && radial.is_none() && curved.is_none() {
+        let target = projected_bounds(min, max, direction1);
+        let height = set1.len() as f64 * thickness;
+        let span = set1
+            .first()
+            .zip(set1.last())
+            .map_or(0., |(a, b)| b.offset_mm - a.offset_mm + thickness);
+        run_result.insert("stacked_height".into(),json!({"layers":set1.len(),"stock_thickness_mm":thickness,"assembled_mm":height,"target_mm":target.1-target.0,"difference_mm":height-(target.1-target.0),"sampled_span_mm":span,"glue_included":false}));
+        craft::plugin::log::log(
+            craft::plugin::log::Level::Info,
+            &format!(
+                "Assembled stack: {} layers × {thickness:.4} mm = {height:.2} mm; target {:.2} mm, difference {:+.2} mm. Glue is excluded.",
+                set1.len(),
+                target.1 - target.0,
+                height - (target.1 - target.0)
+            ),
+        );
+    }
     if let Some(tool) = cnc {
         let joints = run_result["interlocking"]["joints"]
             .as_u64()
@@ -3034,6 +3114,8 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     let choice = params["split_override"].as_str().unwrap_or("Use job");
     let mut override_applied = false;
     let mut fitted_areas = std::collections::BTreeMap::new();
+    let positioning = positioning::active(params);
+    let mut nominal_parts = std::collections::BTreeMap::new();
 
     for (set_slices, set_index) in [&set1, &set2].into_iter().zip(labels_by_set) {
         for (slice_index, slice) in set_slices.iter().enumerate() {
@@ -3076,6 +3158,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                 fitted_areas.insert(part.label.clone(), part_material_area(&part));
                 let label_profile = profile_segments(&part)?;
                 let fitted = split.as_ref().map(|_| part.clone());
+                if positioning {
+                    nominal_parts.insert(part.label.clone(), part.clone());
+                }
                 offset_paths(&mut part, kerf)?;
                 if let (Some(config), Some(parent)) = (&split, fitted) {
                     let (w, h) = placement_size(&part, false);
@@ -3103,6 +3188,11 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                         }
                         let mut proposal = proposal?;
                         let mut reports = proposal.prepare(params, &mut guide_only)?;
+                        if positioning {
+                            for (leaf, nominal) in proposal.pieces.iter().zip(&proposal.fitted) {
+                                nominal_parts.insert(leaf.label.clone(), nominal.clone());
+                            }
+                        }
                         if cnc.is_some() && reports.iter().any(|seam| seam["joint"] != "Butt") {
                             return Err(invalid(
                                 "split_joint",
@@ -3283,6 +3373,29 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
         return Err(PluginError::Unsupported(
             "no non-empty section profiles were found".into(),
         ));
+    }
+    if positioning {
+        let report = positioning::add_faces(
+            &mut parts,
+            &set1,
+            &nominal_parts,
+            params["positioning_underside"] == true,
+        )?;
+        craft::plugin::log::log(
+            craft::plugin::log::Level::Info,
+            &if report["segments"] == 0
+                && report["underside"]["segments"].as_u64().unwrap_or(0) == 0
+            {
+                "Positioning: no interior upper-slice edges to mark. Existing cut edges already locate coincident outlines; overhanging edges cannot be engraved on this piece.".into()
+            } else {
+                format!(
+                    "Positioning: {} top marks, {} underside marks. Engrave only; underside files require a registered left/right sheet flip before cutting parts free.",
+                    report["segments"],
+                    report["underside"]["segments"].as_u64().unwrap_or(0)
+                )
+            },
+        );
+        run_result.insert("positioning".into(), report);
     }
     let (sheet_width, sheet_height) = fit_stock(
         params,
@@ -3466,8 +3579,24 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
     let total_stock_area = stock_area * sheets.len() as f64;
     let layout = sheet_export::Layout::new(&sheets, sheet_width, sheet_height)?;
     layout.check_inventory(run_result["part_labels"].as_array().unwrap())?;
+    let bottom_sheets = positioning::mirrored_sheets(&sheets, sheet_width);
+    let bottom_layout = if sheets.iter().flat_map(|s| &s.placements).any(|p| {
+        p.part
+            .entities
+            .iter()
+            .any(|e| e.layer == positioning::BOTTOM)
+    }) {
+        Some(sheet_export::Layout::for_face(
+            &bottom_sheets,
+            sheet_width,
+            sheet_height,
+            true,
+        )?)
+    } else {
+        None
+    };
     let individual_files = || {
-        sheets
+        let mut files = sheets
             .iter()
             .enumerate()
             .map(|(i, _)| {
@@ -3482,11 +3611,33 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                         .into_bytes(),
                 )
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        if let Some(bottom) = &bottom_layout {
+            for (i, sheet) in sheets.iter().enumerate() {
+                if sheet.placements.iter().any(|p| {
+                    p.part
+                        .entities
+                        .iter()
+                        .any(|e| e.layer == positioning::BOTTOM)
+                }) {
+                    files.push((
+                        format!("{prefix}-sheet-{:03}-underside.dxf", i + 1),
+                        bottom
+                            .sheet_dxf(
+                                i,
+                                utilization_percent(sheet_usage[i], stock_area),
+                                SheetDxfContent::Underside,
+                            )
+                            .into_bytes(),
+                    ));
+                }
+            }
+        }
+        files
     };
     let mut outputs = Vec::new();
     if export_assembly {
-        let guide = assembly::guide_steps(
+        let mut guide = assembly::guide_steps(
             &plan,
             &sheets,
             families,
@@ -3498,6 +3649,9 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             &guide_only,
             run_result["assembly_map"].as_array().unwrap(),
         );
+        if bottom_layout.is_some() {
+            guide = guide.replace("</body>", "<p>Optional underside positioning: engrave the separate *-underside.dxf POSITIONING_BOTTOM layer after a registered left/right flip of the whole sheet (x = sheet width - x). Use a jig or stock-edge registration; keep parts attached until both faces are marked. Bottom preview grey contours are references, not cutting paths. Glue thickness is excluded from assembled height.</p></body>");
+        }
         outputs.push((format!("{prefix}-assembly.html"), guide.into_bytes()));
     }
     let archive = if !export_blocked && (export_individual || export_zip) {
@@ -3515,6 +3669,12 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
             format!("{prefix}-all-sheets.dxf"),
             layout.combined_dxf(direction1, direction2, &sheet_usage),
         ));
+        if let Some(bottom) = &bottom_layout {
+            outputs.push((
+                format!("{prefix}-underside.dxf"),
+                bottom.combined_dxf(direction1, direction2, &sheet_usage),
+            ));
+        }
     }
     if let Some(bytes) = archive {
         outputs.push((format!("{prefix}.zip"), bytes));
@@ -3536,6 +3696,25 @@ fn run_stack(params: &Value) -> Result<String, PluginError> {
                     .enumerate()
                     .map(|(i, bytes)| (format!("{prefix}-sheet-{:03}.eps", i + 1), bytes)),
             );
+        }
+        if let Some(bottom) = &bottom_layout {
+            if export_preview_svg {
+                outputs.push((
+                    format!("{prefix}-underside-layout.svg"),
+                    bottom.svg(margin, &sheet_usage),
+                ));
+            }
+            if export_pdf {
+                outputs.push((format!("{prefix}-underside-all-sheets.pdf"), bottom.pdf()?));
+            }
+            if export_eps {
+                outputs.extend(
+                    bottom
+                        .eps()
+                        .enumerate()
+                        .map(|(i, b)| (format!("{prefix}-sheet-{:03}-underside.eps", i + 1), b)),
+                );
+            }
         }
     }
     let output_id = finish_slices(generated_features, sketches, &job.output)?;
@@ -3679,8 +3858,16 @@ fn slice_positions(
         .unwrap_or("spacing")
     {
         "spacing" => {
-            let spacing = positive(params, spacing_key, 3.0)?.max(thickness);
-            let intervals = ((extent - thickness) / spacing).floor();
+            let spacing = positive(params, spacing_key, default_pitch(thickness))?;
+            if spacing + 1e-8 < thickness {
+                return Err(invalid(
+                    spacing_key,
+                    format!(
+                        "Pitch must be at least the {thickness:.4} mm stock thickness; a smaller pitch would overlap layers. Correct measured stock thickness if needed."
+                    ),
+                ));
+            }
+            let intervals = ((extent - thickness) / spacing + 1e-8).floor();
             if intervals >= HOST_LIMIT as f64 {
                 return Err(invalid(
                     spacing_key,
@@ -4142,8 +4329,10 @@ fn slice_diagnostics_json(diagnostics: &[SliceDiagnostic]) -> Vec<Value> {
 }
 
 fn slice_diagnostic_summary(diagnostics: &[SliceDiagnostic]) -> String {
-    let reportable: Vec<&SliceDiagnostic> =
-        diagnostics.iter().filter(|d| d.kind != "omitted").collect();
+    let reportable: Vec<&SliceDiagnostic> = diagnostics
+        .iter()
+        .filter(|d| !matches!(d.kind, "omitted" | "section_recovered"))
+        .collect();
     let omitted = diagnostics.iter().filter(|d| d.kind == "omitted").count();
     if reportable.is_empty() && omitted == 0 {
         return String::new();
@@ -5569,27 +5758,22 @@ fn label_width_mm(text: &str, height: f64) -> f64 {
     text.chars().count() as f64 * height * 0.65
 }
 
-const MIN_LABEL_HEIGHT: f64 = 5.0;
-const MAX_LABEL_HEIGHT: f64 = 20.0;
+const MIN_LABEL_HEIGHT: f64 = 0.75;
+const MAX_LABEL_HEIGHT: f64 = 5.0;
+
+fn preferred_label_height(profile: &SliceProfile) -> f64 {
+    ((profile.max_x - profile.min_x).min(profile.max_y - profile.min_y) * 0.08)
+        .clamp(MIN_LABEL_HEIGHT, MAX_LABEL_HEIGHT)
+}
 
 fn interior_label(text: &str, profile: &SliceProfile) -> Option<([f64; 2], f64)> {
     let center = [
         (profile.min_x + profile.max_x) / 2.0,
         (profile.min_y + profile.max_y) / 2.0,
     ];
-    let fit_height = |at| {
-        let mut height = MIN_LABEL_HEIGHT;
-        // Search the original half-millimetre text sizes.
-        for step in (0..5).rev() {
-            let candidate = height + 0.5 * (1 << step) as f64;
-            if candidate <= MAX_LABEL_HEIGHT && label_fits(text, at, candidate, profile) {
-                height = candidate;
-            }
-        }
-        height
-    };
-    if label_fits(text, center, MIN_LABEL_HEIGHT, profile) {
-        return Some((center, fit_height(center)));
+    let desired = preferred_label_height(profile);
+    if label_fits(text, center, desired, profile) {
+        return Some((center, desired));
     }
     let half_w = label_width_mm(text, MIN_LABEL_HEIGHT) / 2.0 + 1.0;
     let half_h = MIN_LABEL_HEIGHT / 2.0 + 1.0;
@@ -5610,11 +5794,21 @@ fn interior_label(text: &str, profile: &SliceProfile) -> Option<([f64; 2], f64)>
             ]);
         }
     }
+    candidates.push(center);
     candidates.sort_by(|a, b| distance2(*a, center).total_cmp(&distance2(*b, center)));
-    candidates
-        .into_iter()
-        .find(|&at| label_fits(text, at, MIN_LABEL_HEIGHT, profile))
-        .map(|at| (at, fit_height(at)))
+    let mut height = desired;
+    loop {
+        if let Some(&at) = candidates
+            .iter()
+            .find(|&&at| label_fits(text, at, height, profile))
+        {
+            return Some((at, height));
+        }
+        if height <= MIN_LABEL_HEIGHT {
+            return None;
+        }
+        height = (height * 0.8).max(MIN_LABEL_HEIGHT);
+    }
 }
 
 fn label_fits(text: &str, center: [f64; 2], height: f64, profile: &SliceProfile) -> bool {
@@ -7254,6 +7448,10 @@ enum SheetDxfContent {
     All,
     Cut,
     Guides,
+    OtherGuides,
+    Labels,
+    Underside,
+    Layer(&'static str),
 }
 
 const SHEET_DXF_LAYERS: &str = concat!(
@@ -7267,6 +7465,25 @@ const SHEET_DXF_LAYERS: &str = concat!(
     "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
 );
 
+fn dxf_layers(folded: bool) -> String {
+    if !folded {
+        return SHEET_DXF_LAYERS.into();
+    }
+    let extra = concat!(
+        "0\nLAYER\n2\nFOLD_MOUNTAIN\n70\n0\n62\n3\n6\nDASHED\n",
+        "0\nLAYER\n2\nFOLD_VALLEY\n70\n0\n62\n5\n6\nDASHDOT\n",
+        "0\nLAYER\n2\nTAB_FOLD\n70\n0\n62\n6\n6\nDOTTED\n",
+        "0\nLAYER\n2\nFOLD_IDS\n70\n0\n62\n2\n6\nCONTINUOUS\n",
+        "0\nENDTAB\n0\nTABLE\n2\nLTYPE\n70\n3\n",
+        "0\nLTYPE\n2\nDASHED\n70\n0\n3\nMountain fold\n72\n65\n73\n2\n40\n5\n49\n4\n74\n0\n49\n-1\n74\n0\n",
+        "0\nLTYPE\n2\nDASHDOT\n70\n0\n3\nValley fold\n72\n65\n73\n4\n40\n7\n49\n4\n74\n0\n49\n-1\n74\n0\n49\n1\n74\n0\n49\n-1\n74\n0\n",
+        "0\nLTYPE\n2\nDOTTED\n70\n0\n3\nTab fold\n72\n65\n73\n2\n40\n2\n49\n1\n74\n0\n49\n-1\n74\n0\n"
+    );
+    SHEET_DXF_LAYERS
+        .replacen("70\n6\n", "70\n10\n", 1)
+        .replacen("0\nENDTAB\n", &format!("{extra}0\nENDTAB\n"), 1)
+}
+
 fn single_sheet_dxf(
     sheet: &PackSheet,
     sheet_number: usize,
@@ -7275,24 +7492,76 @@ fn single_sheet_dxf(
     content: SheetDxfContent,
 ) -> String {
     let mut out = String::from("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
-    out.push_str(SHEET_DXF_LAYERS);
-    if !matches!(content, SheetDxfContent::Cut) {
+    let layers = dxf_layers(sheet.placements.iter().any(|p| {
+        p.part
+            .entities
+            .iter()
+            .any(|e| e.layer.starts_with("FOLD_") || e.layer == "TAB_FOLD")
+    }));
+    out.push_str(&if sheet.placements.iter().any(|p| {
+        p.part
+            .entities
+            .iter()
+            .any(|e| e.layer == positioning::LAYER || e.layer == positioning::BOTTOM)
+    }) {
+        positioning::dxf_layers(
+            layers,
+            sheet.placements.iter().any(|p| {
+                p.part
+                    .entities
+                    .iter()
+                    .any(|e| e.layer == positioning::BOTTOM)
+            }),
+        )
+    } else {
+        layers
+    });
+    if matches!(
+        content,
+        SheetDxfContent::All
+            | SheetDxfContent::Guides
+            | SheetDxfContent::OtherGuides
+            | SheetDxfContent::Labels
+            | SheetDxfContent::Underside
+    ) {
         out.push_str(&format!(
         "0\nTEXT\n8\nGUIDE\n10\n5\n20\n5\n40\n4\n1\nSHEET {sheet_number} OF {sheet_count} - {}\n",
         utilization_label(percent)
     ));
+    }
+    if matches!(content, SheetDxfContent::Underside) {
+        out.push_str("0\nTEXT\n8\nGUIDE\n10\n5\n20\n11\n40\n3\n1\nUNDERSIDE - REGISTERED LEFT/RIGHT SHEET FLIP - ENGRAVE ONLY\n");
     }
     let mut handle = 0x100u32;
     for placement in &sheet.placements {
         for entity in &placement.part.entities {
             let guide = matches!(
                 entity.layer.as_str(),
-                "GUIDE" | "PART_IDS" | "ENGRAVE_GUIDES" | "SEAM_IDS"
+                "GUIDE"
+                    | "PART_IDS"
+                    | "ENGRAVE_GUIDES"
+                    | "SEAM_IDS"
+                    | "FOLD_IDS"
+                    | "FOLD_MOUNTAIN"
+                    | "FOLD_VALLEY"
+                    | "TAB_FOLD"
+                    | "POSITIONING"
+                    | "POSITIONING_BOTTOM"
             );
             if match content {
-                SheetDxfContent::All => true,
+                SheetDxfContent::All => entity.layer != positioning::BOTTOM,
                 SheetDxfContent::Cut => !guide,
-                SheetDxfContent::Guides => guide,
+                SheetDxfContent::Guides => guide && entity.layer != positioning::BOTTOM,
+                SheetDxfContent::OtherGuides => {
+                    guide
+                        && entity.layer != positioning::LAYER
+                        && entity.layer != positioning::BOTTOM
+                }
+                SheetDxfContent::Labels => guide && entity.kind == "TEXT",
+                SheetDxfContent::Underside => {
+                    matches!(entity.layer.as_str(), "POSITIONING_BOTTOM" | "PART_IDS")
+                }
+                SheetDxfContent::Layer(layer) => entity.layer == layer,
             } {
                 append_entity(&mut out, entity, placement, None, &mut handle);
             }
@@ -7343,6 +7612,8 @@ fn create_nested_sheet_layout(
     let gap = 20.0;
     let mut features = Vec::new();
     let sheets = layout.packed;
+    let mirrored = positioning::mirrored_sheets(sheets, sheet_width);
+    let mut hidden = Vec::new();
     let mut layouts = Vec::with_capacity(sheets.len());
     for (index, sheet) in sheets.iter().enumerate() {
         let number = index + 1;
@@ -7352,11 +7623,61 @@ fn create_nested_sheet_layout(
             min[2],
         ];
         let percent = utilization_percent(sheet_usage[index], stock_area);
-        let mut names = Vec::with_capacity(2);
-        for (role, content) in [
+        let folded = sheet
+            .placements
+            .iter()
+            .any(|p| p.part.entities.iter().any(|e| e.layer == "FOLD_IDS"));
+        let positioned = sheet.placements.iter().any(|p| {
+            p.part
+                .entities
+                .iter()
+                .any(|e| e.layer == positioning::LAYER)
+        });
+        let mut roles = vec![
             ("Cut", SheetDxfContent::Cut),
-            ("Guides", SheetDxfContent::Guides),
-        ] {
+            (
+                "Guides",
+                if folded {
+                    SheetDxfContent::Labels
+                } else if positioned {
+                    SheetDxfContent::OtherGuides
+                } else {
+                    SheetDxfContent::Guides
+                },
+            ),
+        ];
+        if positioned {
+            roles.push(("Positioning", SheetDxfContent::Layer(positioning::LAYER)));
+        }
+        if sheet.placements.iter().any(|p| {
+            p.part
+                .entities
+                .iter()
+                .any(|e| e.layer == positioning::BOTTOM)
+        }) {
+            roles.push((
+                "Underside positioning (mirrored)",
+                SheetDxfContent::Underside,
+            ));
+        }
+        if folded {
+            for (role, layer) in [
+                ("Mountain folds", "FOLD_MOUNTAIN"),
+                ("Valley folds", "FOLD_VALLEY"),
+                ("Tab folds", "TAB_FOLD"),
+            ] {
+                if sheet
+                    .placements
+                    .iter()
+                    .any(|p| p.part.entities.iter().any(|e| e.layer == layer))
+                {
+                    roles.push((role, SheetDxfContent::Layer(layer)));
+                }
+            }
+        }
+        let role_names: Vec<_> = roles.iter().map(|(role, _)| *role).collect();
+        let mut names = Vec::with_capacity(roles.len());
+        for (role, content) in roles {
             let name = regeneration::label(format!("Sheet {number:03} {role}"));
             let sketch = run_json(
                 "sketch.create",
@@ -7366,7 +7687,11 @@ fn create_nested_sheet_layout(
                 }),
             )?;
             let actual_name = sketch["name"].as_str().unwrap_or(&name);
-            let dxf = layout.sheet_dxf(index, percent, content);
+            let dxf = if matches!(content, SheetDxfContent::Underside) {
+                single_sheet_dxf(&mirrored[index], number, sheets.len(), percent, content)
+            } else {
+                layout.sheet_dxf(index, percent, content)
+            };
             run_json(
                 "sketch.insert_dxf",
                 json!({"text":dxf,"fixed":false,"group":false}),
@@ -7378,14 +7703,37 @@ fn create_nested_sheet_layout(
                     format!("SolidCraft did not identify {actual_name}"),
                 )
             })?;
+            if let Some(color) = match role {
+                "Mountain folds" => Some("#00ff00"),
+                "Tab folds" => Some("#ff8800"),
+                "Positioning" => Some("#00bcd4"),
+                "Underside positioning (mirrored)" => Some("#a329a3"),
+                _ => None,
+            } {
+                run_json("sketch.set_color", json!({"sketch":id,"color":color}))?;
+            }
             features.push(id);
+            if matches!(content, SheetDxfContent::Underside) {
+                hidden.push(id);
+            }
             names.push(actual_name.to_string());
         }
-        layouts.push(json!({
+        let mut report = json!({
             "sheet":number, "cut_sketch":names[0], "guide_sketch":names[1],
             "part_labels":sheet.placements.iter().map(|p| &p.part.label).collect::<Vec<_>>(),
             "utilization_percent":percent
-        }));
+        });
+        if folded {
+            report["fold_sketches"] = json!(
+                role_names
+                    .iter()
+                    .zip(&names)
+                    .skip(2)
+                    .map(|(role, name)| json!({"role":role,"sketch":name}))
+                    .collect::<Vec<_>>()
+            );
+        }
+        layouts.push(report);
     }
     run_json(
         "component.move_features",
@@ -7395,10 +7743,16 @@ fn create_nested_sheet_layout(
         "browser.visibility",
         json!({"items":features,"visible":true}),
     )?;
+    if !hidden.is_empty() {
+        run_json(
+            "browser.visibility",
+            json!({"items":hidden,"visible":false}),
+        )?;
+    }
     Ok(json!({"component":component["name"],"component_id":component_id,"sheets":layouts}))
 }
 
-fn multi_layout_dxf(
+fn multi_layout_dxf_content(
     sheets: &[PackSheet],
     paper_w: f64,
     paper_h: f64,
@@ -7406,13 +7760,36 @@ fn multi_layout_dxf(
     direction2: Option<[f64; 3]>,
     second_enabled: bool,
     sheet_usage: &[Option<f64>],
+    content: SheetDxfContent,
 ) -> Vec<u8> {
     let mut out = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n9\n$TILEMODE\n70\n1\n0\nENDSEC\n",
     );
     let sheet_pitch = paper_w + 20.0;
     let guide_x = (sheets.len() as f64) * sheet_pitch + 10.0;
-    out.push_str(SHEET_DXF_LAYERS);
+    let layers = dxf_layers(sheets.iter().flat_map(|s| &s.placements).any(|p| {
+        p.part
+            .entities
+            .iter()
+            .any(|e| e.layer.starts_with("FOLD_") || e.layer == "TAB_FOLD")
+    }));
+    let bottom = sheets.iter().flat_map(|s| &s.placements).any(|p| {
+        p.part
+            .entities
+            .iter()
+            .any(|e| e.layer == positioning::BOTTOM)
+    });
+    out.push_str(&if bottom
+        || sheets.iter().flat_map(|s| &s.placements).any(|p| {
+            p.part
+                .entities
+                .iter()
+                .any(|e| e.layer == positioning::LAYER)
+        }) {
+        positioning::dxf_layers(layers, bottom)
+    } else {
+        layers
+    });
     for (i, sheet) in sheets.iter().enumerate() {
         let offset = i as f64 * sheet_pitch;
         out.push_str(&format!("0\nLINE\n8\nGUIDE\n10\n{offset}\n20\n0\n11\n{}\n21\n0\n0\nLINE\n8\nGUIDE\n10\n{}\n20\n0\n11\n{}\n21\n{paper_h}\n0\nLINE\n8\nGUIDE\n10\n{}\n20\n{paper_h}\n11\n{offset}\n21\n{paper_h}\n0\nLINE\n8\nGUIDE\n10\n{offset}\n20\n{paper_h}\n11\n{offset}\n21\n0\n",offset+paper_w,offset+paper_w,offset+paper_w,offset+paper_w));
@@ -7421,12 +7798,24 @@ fn multi_layout_dxf(
             let mut shifted = placement.clone();
             shifted.x += offset;
             for entity in &placement.part.entities {
+                if matches!(content, SheetDxfContent::Underside) {
+                    if !matches!(entity.layer.as_str(), "POSITIONING_BOTTOM" | "PART_IDS") {
+                        continue;
+                    }
+                } else if entity.layer == positioning::BOTTOM {
+                    continue;
+                }
                 append_entity(&mut out, entity, &shifted, None, &mut dummy_handle);
             }
         }
     }
     out.push_str(&format!(
-        "0\nTEXT\n8\nGUIDE\n10\n{guide_x}\n20\n{paper_h}\n40\n5\n1\nSHEET TO MODEL GUIDE\n"
+        "0\nTEXT\n8\nGUIDE\n10\n{guide_x}\n20\n{paper_h}\n40\n5\n1\n{}\n",
+        if matches!(content, SheetDxfContent::Underside) {
+            "UNDERSIDE - REGISTERED LEFT/RIGHT FLIP - ENGRAVE ONLY"
+        } else {
+            "SHEET TO MODEL GUIDE"
+        }
     ));
     if parts_max_slice(sheets, 'A') > 0 {
         out.push_str(&format!("0\nTEXT\n8\nGUIDE\n10\n{guide_x}\n20\n{}\n40\n4\n1\nBUILD +A [{:.2},{:.2},{:.2}]: A-1 TO A-{}\n",paper_h-8.0,direction1[0],direction1[1],direction1[2],parts_max_slice(sheets,'A')));
@@ -7764,6 +8153,59 @@ export!(Plugin);
 #[cfg(test)]
 mod phase_two_tests {
     use super::*;
+
+    #[test]
+    fn pitch_defaults_to_stock_and_ignores_hidden_count() {
+        for count in [1, 20, 50] {
+            let mut p = json!({"distribution":"spacing","slice_count":count,"spacing_mm":3.0});
+            let mut patches = serde_json::Map::new();
+            update_auto_spacing(
+                &mut patches,
+                &mut p,
+                "spacing_mm",
+                "spacing_auto_reference_mm",
+                2.99,
+            );
+            assert_eq!(p["spacing_mm"], 2.99);
+            let (positions, pitch, _) = slice_positions(
+                &p,
+                [0.; 3],
+                [100., 100., 150.],
+                [0., 0., 1.],
+                "distribution",
+                "spacing_mm",
+                "slice_count",
+                2.99,
+            )
+            .unwrap();
+            assert_eq!(positions.len(), 50);
+            assert_eq!(pitch, Some(2.99));
+            assert!((positions.len() as f64 * 2.99 - 149.5).abs() < 1e-8);
+        }
+        assert_eq!(default_pitch(3.175), 3.18);
+        let mut p = json!({"spacing_mm":3.07,"spacing_auto_reference_mm":3.});
+        update_auto_spacing(
+            &mut serde_json::Map::new(),
+            &mut p,
+            "spacing_mm",
+            "spacing_auto_reference_mm",
+            2.99,
+        );
+        assert_eq!(p["spacing_mm"], 3.07);
+        assert!(
+            slice_positions(
+                &json!({"spacing_mm":2.98}),
+                [0.; 3],
+                [10.; 3],
+                [0., 0., 1.],
+                "distribution",
+                "spacing_mm",
+                "slice_count",
+                2.99
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn joint_inspection_choices_are_bound_to_source_and_slice_settings() {
@@ -8624,6 +9066,46 @@ mod nesting_tests {
 #[cfg(test)]
 mod label_tests {
     use super::*;
+
+    fn rectangle(w: f64, h: f64) -> SliceProfile {
+        let p = [[0., 0.], [w, 0.], [w, h], [0., h]];
+        SliceProfile {
+            segments: (0..4)
+                .map(|i| BoundarySegment {
+                    a: p[i],
+                    b: p[(i + 1) % 4],
+                })
+                .collect(),
+            min_x: 0.,
+            min_y: 0.,
+            max_x: w,
+            max_y: h,
+        }
+    }
+
+    #[test]
+    fn part_ids_are_modest_proportional_and_do_not_grow_to_fill() {
+        for (w, h, expected) in [
+            (100., 40., 3.2),
+            (40., 16., 1.28),
+            (5., 13., 0.75),
+            (200., 200., 5.),
+        ] {
+            let profile = rectangle(w, h);
+            let (at, height) = interior_label("A-11", &profile).unwrap();
+            assert!((height - expected).abs() < 1e-8);
+            assert!(label_fits("A-11", at, height, &profile));
+        }
+    }
+
+    #[test]
+    fn long_island_ids_fit_small_parts_and_tiny_parts_use_reserved_fallback() {
+        let profile = rectangle(5., 13.);
+        let (at, height) = interior_label("A-20.2", &profile).unwrap();
+        assert_eq!(height, MIN_LABEL_HEIGHT);
+        assert!(label_fits("A-20.2", at, height, &profile));
+        assert!(interior_label("A-20.2", &rectangle(0.5, 10.)).is_none());
+    }
 
     #[test]
     fn interior_search_finds_space_off_center_in_a_concave_part() {

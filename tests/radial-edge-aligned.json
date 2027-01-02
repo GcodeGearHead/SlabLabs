@@ -1,0 +1,10 @@
+{
+  "entry":"stack",
+  "design":"regular_dodecahedron.sc",
+  "params":{"slice_mode":"Radial","radial_count":4,"radial_start_deg":0,"radial_horizontal_count":2,"manufacturing_method":"Laser-Cut","material_thickness_mm":3,"create_editable_layout":false},
+  "expect":{"reply":{"result":{
+    "part_labels":["R-1","R-2","R-3","R-4","C-1","C-2"],
+    "radial":{"axis_origin_mm":[0,0,0],"ribs":[{"id":"R-1","angle_deg":0,"status":"ready"},{"id":"R-2","angle_deg":90,"status":"ready"},{"id":"R-3","angle_deg":180,"status":"ready"},{"id":"R-4","angle_deg":270,"status":"ready"}]},
+    "files":[]
+  }}}
+}

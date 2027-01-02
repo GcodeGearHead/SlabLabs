@@ -1,0 +1,35 @@
+{
+  "entry": "stack",
+  "design": "folded-octahedron-mesh.sc",
+  "params": {
+    "slice_mode": "Folded panels",
+    "material_profile": "Custom",
+    "material_thickness_mm": 0.2,
+    "sheet_preset": "Custom",
+    "sheet_sizing": "Fixed",
+    "sheet_width_mm": 600,
+    "sheet_height_mm": 600,
+    "sheet_margin_mm": 5,
+    "kerf_mm": 0,
+    "fit_tolerance_mm": 0,
+    "stock_rotation": false,
+    "material_rotation": false,
+    "folded_cut_edges": "Automatic",
+    "export_individual": false,
+    "export_combined": false,
+    "export_zip": false,
+    "export_pdf": false,
+    "export_eps": false,
+    "export_preview_svg": false,
+    "create_editable_layout": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "panel_count": 8,
+        "boundary_edges": 0,
+        "files": []
+      }
+    }
+  }
+}
